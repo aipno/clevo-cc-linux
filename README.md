@@ -10,18 +10,6 @@
 > 其他机型请先按 [`docs/hardware-notes.md`](docs/hardware-notes.md) 核对 DSDT。
 > 并且不保证其余蓝天公模可用。
 
-## UI 预览
-
-![概览](https://r2.boring520.top/file/clevo/1791721295919_overview.png)
-
-![风扇](https://r2.boring520.top/file/clevo/1791721296723_fan.png)
-
-![RGB](https://r2.boring520.top/file/clevo/1791721191886_RGB.png)
-
-![电源](https://r2.boring520.top/file/clevo/1791721217689_power.png)
-
-![设置](https://r2.boring520.top/file/clevo/1791721188766_settings.png)
-
 ## 特性
 
 - **只读监控**：风扇转速（CPU / GPU1）、CPU/GPU 温度（摄氏度）、风扇曲线。

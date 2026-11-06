@@ -14,18 +14,6 @@ UI added.
 > other models.
 > Other Clevo barebones are not guaranteed to work.
 
-## UI Preview
-
-![overview](https://r2.boring520.top/file/clevo/1791721295919_overview.png)
-
-![fan](https://r2.boring520.top/file/clevo/1791721296723_fan.png)
-
-![RGB](https://r2.boring520.top/file/clevo/1791721191886_RGB.png)
-
-![power](https://r2.boring520.top/file/clevo/1791721217689_power.png)
-
-![settings](https://r2.boring520.top/file/clevo/1791721188766_settings.png)
-
 ## Features
 
 - **Monitoring**: fan speed (CPU / GPU1), CPU/GPU temperature in Celsius, and the
