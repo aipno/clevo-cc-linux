@@ -40,9 +40,6 @@ UI added.
 - **Capability discovery**: bypasses unavailable AppSettings EC pages 0..7 using
   GCMD `122/96/16/60/82` for `capabilities` and `profile list`. Performance-mode
   writes validate support first; unrecoverable fields remain unknown.
-- **Daemon**: `clevod` is the only long-lived process that touches the hardware.
-  It serves `org.clevo.CC` on the system D-Bus, caches readings and persists
-  choices.
 - **Survives a reboot**: after every successful write, `clevod` stores the fan
   mode, performance mode, custom curve, keyboard settings and charge thresholds
   in `/etc/clevo-cc/clevod.toml` and
@@ -57,18 +54,24 @@ UI added.
   exposes the standard `clevo::kbd_backlight` LED class device for KDE and
   PowerDevil, with raw brightness `0..191` and an approximately 0.3-second
   software colour fade; `clevod` persists the user configuration.
-- **Battery and desktop power**: real battery status and health, authorized
-  standard charging thresholds and native FlexiCharger windows with an enable
-  switch, firmware value validation, readback and persistence, and kernel
-  `platform_profile` integration with the four performance modes. Unsupported
-  hardware is reported explicitly. Native read/write of an enabled 40–80% window
-  is verified on the local machine; a complete charging cycle and reboot replay
-  still need hardware acceptance testing. See [`docs/power.md`](docs/power.md).
+- **Daemon**: `clevod` is the only long-lived process that touches the hardware.
+  It serves `org.clevo.CC` on the system D-Bus, caches readings and persists
+  choices.
+- **Battery and desktop power**: the power page shows real charge level, charge
+  state, health and cycle count. Authorized standard charging thresholds and
+  native FlexiCharger windows with an enable switch can be saved through
+  PolicyKit and are restored on startup; firmware values are validated and read
+  back, and unsupported hardware is reported explicitly. Kernel `platform_profile`
+  shares the write path with the four performance modes, and desktop switches are
+  synced to the daemon. Native read/write of an enabled 40–80% window is verified
+  on the local machine; a complete charging cycle and reboot replay still need
+  hardware acceptance testing. See [`docs/power.md`](docs/power.md).
 - **Desktop UI**: a PySide6 + QML app ([`ui-pyside/`](ui-pyside/README.md)) that
   talks only over D-Bus; glass dashboard, custom title bar, an overview, fan, RGB
-  and power pages, an editable fan curve, light/dark themes, custom accent
-  colour/logo/wallpaper, a built-in colour picker and display settings (aspect
-  ratio / resolution, remembered across restarts).
+  and power pages, CPU/GPU hardware usage, memory and zram/swap, disk mount usage,
+  an editable fan curve, light/dark themes, custom accent colour/logo/wallpaper,
+  a built-in colour picker, display settings (aspect ratio / resolution,
+  remembered across restarts) and animation speed/switch.
 - **System tray**: a native menu that switches the performance mode (`▶` marks
   the active one), opens the control center and quits; closing the window returns
   to the tray and keeps the process running.
@@ -144,12 +147,6 @@ discharge a battery already above the stop percentage. A KDE plugged-in icon
 does not prove charging current; see [`docs/power.md`](docs/power.md).
 
 ## Documentation
-
-Run `clevo-cc --transport dbus doctor` for read-only hardware, service, permission
-and configuration diagnostics. It prints a full report even when the daemon is
-unavailable. Add `--json` for structured output or `--config PATH` to match a
-custom daemon configuration. Exit status is 1 for failed checks, 0 otherwise;
-optional unsupported features are skipped. The default mock backend stays offline.
 
 | Document | Contents |
 |---|---|
