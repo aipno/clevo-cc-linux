@@ -10,11 +10,11 @@ ApplicationWindow {
 
     readonly property var s: backend.strings
     readonly property var th: backend.theme
-    readonly property var ap: backend.appearance
 
     property string currentPage: "overview"
     property bool settingsOpen: false
     property string toastText: ""
+    property string screenshotTarget: ""
     property bool fullscreen: visibility === Window.FullScreen
 
     readonly property int designWidth: 1600
@@ -24,20 +24,29 @@ ApplicationWindow {
                                      : currentPage === "fans" ? 1
                                      : currentPage === "rgb" ? 2 : 3
 
-    width: 1600
-    height: 900
+    width: 1280
+    height: 720
+    maximumWidth: 1280
+    maximumHeight: backend.appearance.aspect === "16:10" ? 800 : 720
     minimumWidth: 568
     minimumHeight: 320
     visible: true
     flags: Qt.Window | Qt.FramelessWindowHint
-    color: "#05070b"
+    color: window.th.background
     title: window.s["app.title"]
 
-    onCurrentPageChanged: enterAnimation.restart()
+    function captureToFile(path) {
+        surface.grabToImage(function(result) {
+            result.saveToFile(path);
+        });
+    }
+
+    onScreenshotTargetChanged: {
+        if (screenshotTarget !== "") window.captureToFile(screenshotTarget);
+    }
 
     Component.onCompleted: {
         if (backend.startHidden) window.hide();
-        enterAnimation.restart();
     }
 
     onClosing: function(close) {
@@ -73,6 +82,7 @@ ApplicationWindow {
 
         Item {
             id: surface
+            objectName: "surface"
             width: window.designWidth
             height: window.designHeight
             x: Math.round((parent.width - width * window.fitScale) / 2)
@@ -87,33 +97,7 @@ ApplicationWindow {
 
             Rectangle {
                 anchors.fill: parent
-                color: window.th.dark ? "#05070b" : "#e9ebee"
-            }
-
-            Image {
-                anchors.fill: parent
-                source: backend.wallpaperUrl
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                cache: false
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                gradient: Gradient {
-                    GradientStop {
-                        position: 0.0
-                        color: window.th.dark ? "#66000000" : "#44FFFFFF"
-                    }
-                    GradientStop {
-                        position: 0.5
-                        color: window.th.dark ? "#33000000" : "#22FFFFFF"
-                    }
-                    GradientStop {
-                        position: 1.0
-                        color: window.th.dark ? "#88000000" : "#55FFFFFF"
-                    }
-                }
+                color: window.th.background
             }
 
             RowLayout {
@@ -139,7 +123,7 @@ ApplicationWindow {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 64
-                        radius: 8
+                        radius: 4
                         color: window.th.surface
                         border.width: 1
                         border.color: window.th.border
@@ -238,7 +222,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         implicitHeight: 38
                         visible: backend.error !== ""
-                        radius: 6
+                        radius: 4
                         color: window.th.dangerSoft
                         border.width: 1
                         border.color: window.th.danger
@@ -267,25 +251,18 @@ ApplicationWindow {
                         }
                     }
 
-                    Item {
+                    StackLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
+                        currentIndex: window.pageIndex
 
-                        Item {
-                            id: pageMotion
-                            anchors.fill: parent
-
-                            StackLayout {
-                                anchors.fill: parent
-                                currentIndex: window.pageIndex
-
-                                OverviewPage { }
-                                FansPage { }
-                                RgbPage { }
-                                PowerPage { }
-                            }
+                        OverviewPage {
+                            onNavigateRequested: function(page) { window.currentPage = page; }
                         }
+                        FansPage { }
+                        RgbPage { }
+                        PowerPage { }
                     }
                 }
             }
@@ -303,7 +280,7 @@ ApplicationWindow {
                 anchors.bottomMargin: 24
                 width: Math.min(560, toastLabel.implicitWidth + 44)
                 height: 40
-                radius: 8
+                radius: 4
                 visible: window.toastText !== ""
                 color: window.th.tooltip
                 border.width: 1
@@ -320,29 +297,6 @@ ApplicationWindow {
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
                 }
-            }
-        }
-    }
-
-    SequentialAnimation {
-        id: enterAnimation
-
-        ParallelAnimation {
-            NumberAnimation {
-                target: pageMotion
-                property: "opacity"
-                from: 0
-                to: 1
-                duration: window.th.motionDuration
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
-                target: pageMotion
-                property: "y"
-                from: 10
-                to: 0
-                duration: window.th.motionDuration
-                easing.type: Easing.OutCubic
             }
         }
     }

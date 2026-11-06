@@ -8,6 +8,9 @@ Item {
     property int value: -1
     property color color: "#6ea8ff"
     property bool showValue: true
+    property real maximum: 100
+    property string suffix: "%"
+    property string displayText: ""
 
     readonly property var lineTh: backend.theme
 
@@ -31,7 +34,9 @@ Item {
 
             Text {
                 visible: root.showValue
-                text: root.value < 0 ? root.lineTh.textFaint : root.value + "%"
+                text: root.displayText !== "" ? root.displayText
+                                              : (root.value < 0 ? root.lineTh.textFaint
+                                                                : root.value + root.suffix)
                 color: root.value < 0 ? root.lineTh.textFaint : root.lineTh.textPrimary
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
@@ -45,7 +50,9 @@ Item {
             color: root.lineTh.hover
 
             Rectangle {
-                width: root.value < 0 ? 0 : Math.min(1, Math.max(0, root.value / 100)) * parent.width
+                width: root.value < 0 || root.maximum <= 0
+                       ? 0
+                       : Math.min(1, Math.max(0, root.value / root.maximum)) * parent.width
                 height: parent.height
                 radius: 4
                 color: root.color

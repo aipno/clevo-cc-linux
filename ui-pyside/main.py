@@ -16,7 +16,6 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication
@@ -141,6 +140,15 @@ def main() -> int:
     root = engine.rootObjects()[0]
     backend.attachWindow(root)
     backend.applyWindowSize()
+    if not backend.startHidden:
+        root.requestActivate()
+
+    if "--page" in sys.argv:
+        index = sys.argv.index("--page")
+        if index + 1 < len(sys.argv):
+            page_name = sys.argv[index + 1]
+            if page_name in ("overview", "fans", "rgb", "power"):
+                root.setProperty("currentPage", page_name)
 
     if "--smoke-i18n" in sys.argv:
         code = smoke_i18n(backend, engine)
@@ -170,11 +178,9 @@ def main() -> int:
     if screenshot_path:
         def capture() -> None:
             roots = engine.rootObjects()
-            screen = QGuiApplication.primaryScreen()
-            if roots and screen is not None:
-                pixmap = screen.grabWindow(roots[0].winId())
-                pixmap.save(screenshot_path)
-            app.quit()
+            if roots:
+                roots[0].setProperty("screenshotTarget", screenshot_path)
+            QTimer.singleShot(800, app.quit)
 
         QTimer.singleShot(2500, capture)
     elif "--smoke-ui" in sys.argv:

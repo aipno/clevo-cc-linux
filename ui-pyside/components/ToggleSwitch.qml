@@ -23,13 +23,6 @@ Rectangle {
         y: 2
         x: control.checked ? parent.width - width - 2 : 2
         color: control.checked ? "#ffffff" : control.controlTh.textSecondary
-
-        Behavior on x {
-            NumberAnimation {
-                duration: control.controlTh.motionDuration
-                easing.type: Easing.OutCubic
-            }
-        }
     }
 
     MouseArea {

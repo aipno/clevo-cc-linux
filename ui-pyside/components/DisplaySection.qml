@@ -7,16 +7,13 @@ ColumnLayout {
     spacing: 0
 
     readonly property var ap: backend.appearance
-    readonly property var dTh: backend.theme
     readonly property var s: backend.strings
     readonly property var presets: ({
         "16:9": [
-            [568, 320], [854, 480], [1024, 576], [1280, 720],
-            [1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]
+            [568, 320], [854, 480], [1024, 576], [1280, 720]
         ],
         "16:10": [
-            [1280, 800], [1440, 900], [1680, 1050],
-            [1920, 1200], [2560, 1600], [3840, 2400]
+            [1024, 640], [1280, 800]
         ]
     })
     readonly property var currentPresets: root.presets[root.ap.aspect] || []
@@ -26,6 +23,32 @@ ColumnLayout {
                     && root.currentPresets[i][1] === root.ap.displayHeight) return i;
         }
         return -1;
+    }
+
+    SettingsRow {
+        Layout.fillWidth: true
+        title: root.s["appearance.themeMode"]
+        description: root.s["appearance.themeModeDesc"]
+
+        RowLayout {
+            spacing: 6
+
+            ModeButton {
+                implicitWidth: 86
+                implicitHeight: 34
+                label: root.s["appearance.dark"]
+                selected: root.ap.mode === "dark"
+                onClicked: backend.setAppearance("mode", "dark")
+            }
+
+            ModeButton {
+                implicitWidth: 86
+                implicitHeight: 34
+                label: root.s["appearance.light"]
+                selected: root.ap.mode === "light"
+                onClicked: backend.setAppearance("mode", "light")
+            }
+        }
     }
 
     SettingsRow {
@@ -41,7 +64,7 @@ ColumnLayout {
                 implicitHeight: 34
                 label: "16:9"
                 selected: root.ap.aspect === "16:9"
-                onClicked: backend.setDisplay("16:9", 1600, 900)
+                onClicked: backend.setDisplay("16:9", 1280, 720)
             }
 
             ModeButton {
@@ -49,7 +72,7 @@ ColumnLayout {
                 implicitHeight: 34
                 label: "16:10"
                 selected: root.ap.aspect === "16:10"
-                onClicked: backend.setDisplay("16:10", 1440, 900)
+                onClicked: backend.setDisplay("16:10", 1280, 800)
             }
         }
     }
@@ -69,26 +92,6 @@ ColumnLayout {
                 if (index < 0 || index >= root.currentPresets.length) return;
                 var preset = root.currentPresets[index];
                 backend.setDisplay(root.ap.aspect, preset[0], preset[1]);
-            }
-        }
-    }
-
-    SettingsRow {
-        Layout.fillWidth: true
-        title: root.s["display.scale"]
-        description: root.s["display.scaleDesc"]
-
-        RowLayout {
-            spacing: 8
-
-            Text {
-                text: root.ap.scale + "%"
-                color: root.dTh.textSecondary
-                font.pixelSize: 12
-            }
-
-            PlaceholderControl {
-                feature: root.s["display.scale"]
             }
         }
     }

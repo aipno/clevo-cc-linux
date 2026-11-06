@@ -16,13 +16,11 @@ Item {
     readonly property var settingsTh: backend.theme
     readonly property var settingsStrings: backend.strings
     readonly property var sections: [
-        { key: "personalization", glyph: "◈" },
         { key: "display", glyph: "▤" },
         { key: "keyboard", glyph: "⌨" },
         { key: "application", glyph: "⏻" }
     ]
     property int activeIndex: 0
-    onActiveIndexChanged: sectionFade.restart()
 
     Rectangle {
         anchors.fill: parent
@@ -39,7 +37,7 @@ Item {
         width: Math.min(1040, parent.width - 80)
         height: Math.min(650, parent.height - 80)
         anchors.centerIn: parent
-        radius: 10
+        radius: 4
         color: root.settingsTh.modal
         border.width: 1
         border.color: root.settingsTh.border
@@ -140,7 +138,6 @@ Item {
                         width: scroll.availableWidth
                         currentIndex: root.activeIndex
 
-                        PersonalizationSection { }
                         DisplaySection { }
                         KeyboardSection { }
                         ApplicationSection { }
@@ -150,13 +147,4 @@ Item {
         }
     }
 
-    NumberAnimation {
-        id: sectionFade
-        target: stack
-        property: "opacity"
-        from: 0
-        to: 1
-        duration: root.settingsTh.motionDuration
-        easing.type: Easing.OutCubic
-    }
 }

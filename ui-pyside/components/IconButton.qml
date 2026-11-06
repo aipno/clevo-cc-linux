@@ -12,7 +12,7 @@ Rectangle {
 
     width: 32
     height: 32
-    radius: 7
+    radius: 4
     color: mouse.containsMouse ? (danger ? controlTh.dangerSoft : controlTh.selected) : controlTh.hoverSoft
     border.width: 1
     border.color: controlTh.border

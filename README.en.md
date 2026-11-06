@@ -54,12 +54,13 @@ UI added.
   synced to the daemon. Native read/write of an enabled 40–80% window is verified
   on the local machine; a complete charging cycle and reboot replay still need
   hardware acceptance testing. See [`docs/power.md`](docs/power.md).
-- **Desktop UI**: a PySide6 + QML app ([`ui-pyside/`](ui-pyside/README.md)) that
-  talks only over D-Bus; glass dashboard, custom title bar, an overview, fan, RGB
-  and power pages, CPU/GPU hardware usage, memory and zram/swap, disk mount usage,
-  an editable fan curve, light/dark themes, custom accent colour/logo/wallpaper,
-  a built-in colour picker, display settings (aspect ratio / resolution,
-  remembered across restarts) and animation speed/switch.
+- **Desktop UI**: a PySide6 + QML app ([`ui-pyside/`](ui-pyside/README.md)); EC
+  access goes only over D-Bus (desktop brightness/volume use host interfaces).
+  A flat, minimal dashboard, custom title bar, a system dashboard, fan, LED
+  keyboard and power pages, CPU/GPU hardware usage, memory and zram/swap, disk
+  mount usage, an editable fan curve, light/dark themes, a built-in colour
+  picker, and display settings (aspect ratio / resolution, remembered across
+  restarts).
 - **System tray**: a native menu that switches the performance mode (`▶` marks
   the active one), opens the control center and quits; closing the window returns
   to the tray and keeps the process running.

@@ -19,7 +19,7 @@ Rectangle {
     ]
 
     implicitWidth: 240
-    radius: 8
+    radius: 4
     color: sidebarTh.surface
     border.width: 1
     border.color: sidebarTh.border
@@ -29,63 +29,14 @@ Rectangle {
         anchors.margins: 16
         spacing: 16
 
-        RowLayout {
+        Text {
             Layout.fillWidth: true
-            spacing: 10
-
-            Rectangle {
-                width: 36
-                height: 36
-                radius: 7
-                color: backend.logoUrl === "" ? sidebar.sidebarTh.accentSoft : "transparent"
-                border.width: 1
-                border.color: sidebar.sidebarTh.border
-                clip: true
-
-                Image {
-                    anchors.fill: parent
-                    visible: backend.logoUrl !== ""
-                    source: backend.logoUrl
-                    fillMode: Image.PreserveAspectCrop
-                    sourceSize.width: 72
-                    sourceSize.height: 72
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    visible: backend.logoUrl === ""
-                    text: "⚡"
-                    color: sidebar.sidebarTh.textPrimary
-                    font.pixelSize: 18
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                visible: backend.appearance.brandTitle !== "" || backend.appearance.brandSubtitle !== ""
-
-                Text {
-                    Layout.fillWidth: true
-                    text: backend.appearance.brandTitle
-                    visible: text !== ""
-                    color: sidebar.sidebarTh.textPrimary
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                    font.letterSpacing: 2.4
-                    elide: Text.ElideRight
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: backend.appearance.brandSubtitle
-                    visible: text !== ""
-                    color: sidebar.sidebarTh.textFaint
-                    font.pixelSize: 10
-                    font.letterSpacing: 2.8
-                    elide: Text.ElideRight
-                }
-            }
+            Layout.leftMargin: 4
+            text: sidebar.sidebarStrings["app.title"]
+            color: sidebar.sidebarTh.textPrimary
+            font.pixelSize: 15
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
         }
 
         ColumnLayout {

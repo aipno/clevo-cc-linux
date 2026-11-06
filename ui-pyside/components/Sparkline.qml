@@ -29,23 +29,6 @@ Item {
             }
             ctx.beginPath();
             ctx.moveTo(points[0].x, points[0].y);
-            for (var j = 0; j < points.length - 1; j += 1) {
-                var first = points[j];
-                var second = points[j + 1];
-                var middle = (first.x + second.x) / 2;
-                ctx.bezierCurveTo(middle, first.y, middle, second.y, second.x, second.y);
-            }
-            var gradient = ctx.createLinearGradient(0, 0, 0, height);
-            gradient.addColorStop(0, Qt.rgba(root.color.r, root.color.g, root.color.b, 0.28));
-            gradient.addColorStop(1, Qt.rgba(root.color.r, root.color.g, root.color.b, 0));
-            ctx.lineTo(points[points.length - 1].x, height);
-            ctx.lineTo(points[0].x, height);
-            ctx.closePath();
-            ctx.fillStyle = gradient;
-            ctx.fill();
-
-            ctx.beginPath();
-            ctx.moveTo(points[0].x, points[0].y);
             for (var k = 0; k < points.length - 1; k += 1) {
                 var a = points[k];
                 var b = points[k + 1];

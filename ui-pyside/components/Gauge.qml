@@ -6,6 +6,9 @@ Item {
     property int value: 0
     property string label: ""
     property color color: "#6ea8ff"
+    property real scaleMax: 100
+    property string suffix: "%"
+    property int valuePixelSize: 24
 
     implicitWidth: 132
     implicitHeight: 132
@@ -28,7 +31,9 @@ Item {
             ctx.reset();
             var center = width / 2;
             var radius = Math.max(1, (Math.min(width, height) - 10) / 2);
-            var fraction = Math.max(0, Math.min(1, root.value / 100));
+            var fraction = root.scaleMax > 0
+                           ? Math.max(0, Math.min(1, root.value / root.scaleMax))
+                           : 0;
             ctx.lineWidth = 5;
             ctx.lineCap = "round";
             ctx.beginPath();
@@ -49,19 +54,19 @@ Item {
     Row {
         id: valueRow
         anchors.centerIn: parent
-        spacing: 1
+        spacing: root.suffix === "%" ? 1 : 6
 
         Text {
             id: valueText
             text: Math.round(root.value)
             color: root.controlTh.textPrimary
-            font.pixelSize: 24
+            font.pixelSize: root.valuePixelSize
             font.weight: Font.DemiBold
         }
 
         Text {
             anchors.baseline: valueText.baseline
-            text: "%"
+            text: root.suffix
             color: root.controlTh.textSecondary
             font.pixelSize: 13
         }
@@ -80,6 +85,7 @@ Item {
     }
 
     onValueChanged: canvas.requestPaint()
+    onScaleMaxChanged: canvas.requestPaint()
     onColorChanged: canvas.requestPaint()
 
     Connections {

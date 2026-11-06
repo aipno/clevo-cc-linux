@@ -8,7 +8,7 @@ Rectangle {
 
     implicitWidth: 96
     implicitHeight: 32
-    radius: 6
+    radius: 4
     color: mouse.containsMouse && enabled ? flatTh.hover : "transparent"
     opacity: enabled ? 1 : 0.4
 

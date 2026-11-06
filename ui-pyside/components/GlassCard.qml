@@ -12,7 +12,7 @@ Rectangle {
 
     implicitWidth: 100
     implicitHeight: layout.implicitHeight + 40
-    radius: 8
+    radius: 4
     color: th.surface
     border.width: 1
     border.color: th.border

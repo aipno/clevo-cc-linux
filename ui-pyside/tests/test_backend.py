@@ -8,13 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from backend import (  # noqa: E402
-    DEFAULT_WALLPAPER,
-    _color_distance,
-    _extract_palette,
-    _parse_curve,
-    _parse_keyboard,
-)
+from backend import DARK_THEME, LIGHT_THEME, _parse_curve, _parse_keyboard  # noqa: E402
 
 
 class ParseCurveTests(unittest.TestCase):
@@ -61,16 +55,9 @@ class ParseKeyboardTests(unittest.TestCase):
         self.assertEqual(state["backend"], "none")
 
 
-class PaletteTests(unittest.TestCase):
-    def test_default_wallpaper_gives_two_distinct_accents(self) -> None:
-        palette = _extract_palette(DEFAULT_WALLPAPER)
-        self.assertGreaterEqual(len(palette["swatches"]), 2)
-        self.assertGreater(_color_distance(palette["primary"], palette["secondary"]), 30)
-
-    def test_missing_image_falls_back(self) -> None:
-        palette = _extract_palette(Path("/nonexistent/wallpaper.png"))
-        self.assertEqual(len(palette["primary"]), 3)
-        self.assertEqual(len(palette["secondary"]), 3)
+class ThemeTests(unittest.TestCase):
+    def test_light_and_dark_expose_the_same_tokens(self) -> None:
+        self.assertEqual(set(DARK_THEME), set(LIGHT_THEME))
 
 
 if __name__ == "__main__":

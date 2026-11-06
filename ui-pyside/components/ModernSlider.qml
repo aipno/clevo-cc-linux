@@ -33,9 +33,7 @@ Slider {
         y: control.topPadding + (control.availableHeight - height) / 2
         width: 14
         height: 14
-        radius: 4
+        radius: 2
         color: control.controlTh.accent
-        border.width: 2
-        border.color: "#CCFFFFFF"
     }
 }

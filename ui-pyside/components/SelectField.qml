@@ -25,7 +25,7 @@ Column {
         id: trigger
         width: root.fieldWidth
         height: 36
-        radius: 6
+        radius: 4
         color: mouse.containsMouse ? root.fieldTh.hover : root.fieldTh.hoverSoft
         border.width: 1
         border.color: root.fieldTh.border
@@ -66,7 +66,7 @@ Column {
         visible: root.expanded
         width: root.fieldWidth
         height: Math.min(240, Math.max(32, root.options.length * 30 + 8))
-        radius: 6
+        radius: 4
         color: root.fieldTh.modal
         border.width: 1
         border.color: root.fieldTh.border

@@ -25,7 +25,7 @@ ColumnLayout {
             }
 
             Text {
-                text: backend.autostart ? root.s["personalization.on"] : root.s["personalization.off"]
+                text: backend.autostart ? root.s["application.on"] : root.s["application.off"]
                 color: root.aTh.textSecondary
                 font.pixelSize: 12
             }

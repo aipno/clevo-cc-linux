@@ -1,9 +1,12 @@
 """Backend for the PySide6/QML control center.
 
-The UI never touches the EC. Reads and writes go through the local
+The UI never touches the EC. EC reads and writes go through the local
 ``org.clevo.CC`` daemon, so PolicyKit authorization and persistence stay in
 ``clevod``. This module exposes those commands as a QObject the QML layer can
 bind to.
+
+Desktop backlight and output volume are host interfaces, not EC features; they
+use sysfs/brightnessctl and wpctl/pactl with a graceful read-only fallback.
 
 D-Bus traffic runs on one background thread. A slow PolicyKit prompt therefore
 never freezes the window; the UI shows a busy state and receives a signal when
@@ -16,6 +19,7 @@ import json
 import os
 import queue
 import shutil
+import subprocess
 import sys
 import threading
 from datetime import datetime
@@ -29,24 +33,18 @@ from PySide6.QtCore import (
     QObject,
     QSettings,
     QThread,
-    QUrl,
     Signal,
     Slot,
     Qt,
 )
 from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
-from PySide6.QtGui import QColor, QIcon, QImage
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QStyle, QSystemTrayIcon
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
-from hardware import read_usage
+from hardware import read_usage, set_backlight, set_volume
 
 BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_WALLPAPER = BASE_DIR / "assets" / "wallpaper-default.svg"
-DEFAULT_LOGO = BASE_DIR / "assets" / "logo.jpg"
 
-DATA_DIR = Path(
-    os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
-) / "clevo-cc"
 AUTOSTART_PATH = (
     Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
     / "autostart"
@@ -59,7 +57,6 @@ if set(STRINGS.get("en", {})) != set(STRINGS.get("zh", {})):
 
 FAN_MODE_NAMES = {0: "auto", 1: "max", 5: "maxq", 6: "custom", 8: "quiet"}
 PERF_MODE_NAMES = {0: "quiet", 1: "pwrsaving", 2: "performance", 3: "entertainment"}
-IMAGE_EXTENSIONS = ("jpg", "jpeg", "png", "webp", "gif", "svg", "bmp")
 
 RESOLUTION_PRESETS = {
     "16:9": [
@@ -67,30 +64,79 @@ RESOLUTION_PRESETS = {
         (854, 480),
         (1024, 576),
         (1280, 720),
-        (1600, 900),
-        (1920, 1080),
-        (2560, 1440),
-        (3840, 2160),
     ],
     "16:10": [
+        (1024, 640),
         (1280, 800),
-        (1440, 900),
-        (1680, 1050),
-        (1920, 1200),
-        (2560, 1600),
-        (3840, 2400),
     ],
 }
 
-FALLBACK_PALETTE = {
-    "primary": [120, 200, 255],
-    "secondary": [180, 120, 255],
+PALETTE = {
+    "primary": [79, 140, 255],
+    "secondary": [74, 222, 128],
     "swatches": [
-        [120, 200, 255],
-        [180, 120, 255],
-        [255, 150, 190],
-        [140, 255, 210],
+        [239, 68, 68],
+        [249, 115, 22],
+        [234, 179, 8],
+        [34, 197, 94],
+        [59, 130, 246],
+        [168, 85, 247],
+        [236, 72, 153],
     ],
+}
+
+DARK_THEME = {
+    "dark": True,
+    "background": "#0f1115",
+    "accent": "#4f8cff",
+    "secondary": "#4ade80",
+    "accentSoft": "#1e2c44",
+    "accentBorder": "#35578f",
+    "accentStrong": "#2a4a7a",
+    "textPrimary": "#f2f4f7",
+    "textSecondary": "#c9ced8",
+    "textFaint": "#868d99",
+    "border": "#2c313a",
+    "divider": "#2c313a",
+    "hover": "#1d222a",
+    "hoverSoft": "#181c23",
+    "selected": "#232a33",
+    "surface": "#171a21",
+    "modal": "#12151b",
+    "tooltip": "#22262e",
+    "danger": "#f87171",
+    "dangerSoft": "#3a1f22",
+    "success": "#4ade80",
+    "successSoft": "#1c3328",
+    "warning": "#fbbf24",
+    "warningSoft": "#3a2f1a",
+}
+
+LIGHT_THEME = {
+    "dark": False,
+    "background": "#f3f4f6",
+    "accent": "#2563eb",
+    "secondary": "#16a34a",
+    "accentSoft": "#dbeafe",
+    "accentBorder": "#93c5fd",
+    "accentStrong": "#bfdbfe",
+    "textPrimary": "#111827",
+    "textSecondary": "#4b5563",
+    "textFaint": "#9ca3af",
+    "border": "#d1d5db",
+    "divider": "#e5e7eb",
+    "hover": "#eef0f3",
+    "hoverSoft": "#f7f8fa",
+    "selected": "#e5e7eb",
+    "surface": "#ffffff",
+    "modal": "#ffffff",
+    "tooltip": "#ffffff",
+    "danger": "#dc2626",
+    "dangerSoft": "#fee2e2",
+    "success": "#16a34a",
+    "successSoft": "#dcfce7",
+    "warning": "#b45309",
+    "warningSoft": "#fef3c7",
 }
 
 PERF_MODES = (
@@ -99,6 +145,16 @@ PERF_MODES = (
     ("tray.performance", "performance", 2),
     ("tray.entertainment", "entertainment", 3),
 )
+
+# QtDBus marshals Python ints as int32, but these daemon methods take D-Bus
+# bytes (y). dbus-send can spell the exact signature, so byte writes go there.
+BYTE_METHODS = {
+    "SetKeyboardBrightness": ("y",),
+    "SetKeyboardZone": ("s", "y", "y", "y"),
+    "SetKeyboardKey": ("y", "y", "y", "y", "y"),
+    "SetChargeThresholds": ("s", "y", "y"),
+    "SetChargeWindow": ("s", "y", "y", "b"),
+}
 
 
 class WorkerError(RuntimeError):
@@ -119,134 +175,6 @@ def _rgb_from(value: Any) -> list[int] | None:
         except (TypeError, ValueError):
             return None
     return None
-
-
-def _hex(rgb: list[int]) -> str:
-    return "#{:02x}{:02x}{:02x}".format(*rgb)
-
-
-def _argb(rgb: list[int], alpha: float) -> str:
-    a = max(0, min(255, round(alpha * 255)))
-    return "#{:02x}{:02x}{:02x}{:02x}".format(a, *rgb)
-
-
-def _luminance(rgb: list[int]) -> float:
-    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
-
-
-def _saturation(rgb: list[int]) -> float:
-    high = max(rgb) / 255
-    low = min(rgb) / 255
-    if high == low:
-        return 0.0
-    lightness = (high + low) / 2
-    if lightness > 0.5:
-        return (high - low) / (2 - high - low)
-    return (high - low) / (high + low)
-
-
-def _color_distance(a: list[int], b: list[int]) -> float:
-    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
-
-
-def _accent_worthy(rgb: list[int]) -> bool:
-    return 0.18 < _saturation(rgb) and 0.22 < _luminance(rgb) < 0.9
-
-
-def _normalize_accent(rgb: list[int], target: float = 0.62) -> list[int]:
-    lum = _luminance(rgb)
-    if lum <= 0.001:
-        return rgb
-    factor = target / lum
-    return [_clamp_channel(rgb[0] * factor), _clamp_channel(rgb[1] * factor), _clamp_channel(rgb[2] * factor)]
-
-
-def _rgb_to_hsl(rgb: list[int]) -> tuple[float, float, float]:
-    r, g, b = (value / 255 for value in rgb)
-    high, low = max(r, g, b), min(r, g, b)
-    lightness = (high + low) / 2
-    if high == low:
-        return 0.0, 0.0, lightness
-    delta = high - low
-    saturation = delta / (2 - high - low) if lightness > 0.5 else delta / (high + low)
-    if high == r:
-        hue = (g - b) / delta + (6 if g < b else 0)
-    elif high == g:
-        hue = (b - r) / delta + 2
-    else:
-        hue = (r - g) / delta + 4
-    return hue / 6, saturation, lightness
-
-
-def _hsl_to_rgb(hue: float, saturation: float, lightness: float) -> list[int]:
-    def channel(p: float, q: float, t: float) -> float:
-        if t < 0:
-            t += 1
-        if t > 1:
-            t -= 1
-        if t < 1 / 6:
-            return p + (q - p) * 6 * t
-        if t < 1 / 2:
-            return q
-        if t < 2 / 3:
-            return p + (q - p) * (2 / 3 - t) * 6
-        return p
-
-    if saturation == 0:
-        value = _clamp_channel(lightness * 255)
-        return [value, value, value]
-    q = lightness * (1 + saturation) if lightness < 0.5 else lightness + saturation - lightness * saturation
-    p = 2 * lightness - q
-    return [
-        _clamp_channel(channel(p, q, hue + 1 / 3) * 255),
-        _clamp_channel(channel(p, q, hue) * 255),
-        _clamp_channel(channel(p, q, hue - 1 / 3) * 255),
-    ]
-
-
-def _rotate_hue(rgb: list[int], degrees: float) -> list[int]:
-    hue, saturation, lightness = _rgb_to_hsl(rgb)
-    return _hsl_to_rgb((hue + degrees / 360) % 1, saturation, lightness)
-
-
-def _extract_palette(path: Path | None) -> dict[str, Any]:
-    image = QImage(str(path)) if path and path.exists() else QImage()
-    if image.isNull():
-        return FALLBACK_PALETTE
-    image = image.scaled(96, 96, Qt.KeepAspectRatio, Qt.SmoothTransformation).convertToFormat(
-        QImage.Format_RGB32
-    )
-    buckets: dict[tuple[int, int, int], list[int]] = {}
-    for y in range(image.height()):
-        for x in range(image.width()):
-            color = QColor(image.pixel(x, y))
-            key = (color.red() >> 3, color.green() >> 3, color.blue() >> 3)
-            bucket = buckets.setdefault(key, [0, 0, 0, 0])
-            bucket[0] += color.red()
-            bucket[1] += color.green()
-            bucket[2] += color.blue()
-            bucket[3] += 1
-    if not buckets:
-        return FALLBACK_PALETTE
-    raw = []
-    for r, g, b, count in sorted(buckets.values(), key=lambda item: item[3], reverse=True)[:10]:
-        raw.append([_clamp_channel(r / count), _clamp_channel(g / count), _clamp_channel(b / count)])
-    dominant = raw[0]
-    accent_candidates = [color for color in raw if _accent_worthy(color)]
-    primary_source = dominant if _accent_worthy(dominant) else (accent_candidates[0] if accent_candidates else dominant)
-    secondary_source = next(
-        (color for color in accent_candidates if _color_distance(color, primary_source) > 60),
-        next((color for color in raw if _color_distance(color, primary_source) > 60), primary_source),
-    )
-    primary = _normalize_accent(primary_source, 0.62)
-    secondary = _normalize_accent(secondary_source, 0.66)
-    if _color_distance(primary, secondary) < 40:
-        secondary = _normalize_accent(_rotate_hue(primary, 45), 0.66)
-    swatches = []
-    for color in [primary, secondary, *raw, *FALLBACK_PALETTE["swatches"]]:
-        if all(_color_distance(color, existing) >= 24 for existing in swatches):
-            swatches.append(color)
-    return {"primary": primary, "secondary": secondary, "swatches": swatches[:5]}
 
 
 def _parse_curve(raw: Any) -> dict[str, Any] | None:
@@ -322,6 +250,34 @@ def _parse_power(raw: Any) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else empty
 
 
+def _empty_usage() -> dict[str, Any]:
+    return {
+        "cpu_percent": 0,
+        "cpu_temp_c": None,
+        "cpu_freq_mhz": None,
+        "cpu_max_mhz": None,
+        "cpu_model": "",
+        "gpu_percent": None,
+        "gpu_temp_c": None,
+        "gpu_freq_mhz": None,
+        "gpu_names": [],
+        "gpu_available": False,
+        "memory_percent": 0,
+        "memory_total_mb": 0,
+        "swap_percent": 0,
+        "disks": [],
+        "locks": {"caps": None, "num": None, "scroll": None},
+        "backlight": {"percent": 0, "available": False, "writable": False, "device": "", "tool": ""},
+        "volume": {
+            "percent": 0,
+            "muted": False,
+            "available": False,
+            "writable": False,
+            "tool": "",
+        },
+    }
+
+
 class DaemonWorker(QThread):
     """One thread owns the D-Bus interface and the hardware sampling state."""
 
@@ -369,6 +325,34 @@ class DaemonWorker(QThread):
         if reply.type() == QDBusMessage.MessageType.ErrorMessage:
             raise WorkerError("error.call", reply.errorMessage())
         return list(reply.arguments())
+
+    def _call_bytes(self, method: str, args: tuple[Any, ...], signature: tuple[str, ...]) -> None:
+        tool = shutil.which("dbus-send")
+        if tool is None:
+            raise WorkerError("error.call", "dbus-send not found")
+        command = [
+            tool,
+            "--system",
+            "--print-reply",
+            "--reply-timeout=65000",
+            "--dest=org.clevo.CC",
+            "/org/clevo/CC",
+            f"org.clevo.CC.{method}",
+        ]
+        for kind, value in zip(signature, args):
+            if kind == "s":
+                command.append("string:" + str(value))
+            elif kind == "b":
+                command.append("boolean:" + ("true" if value else "false"))
+            else:
+                command.append("byte:" + str(int(value)))
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=70, check=False)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise WorkerError("error.call", str(error)) from error
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip()
+            raise WorkerError("error.call", detail or "dbus-send failed")
 
     def _property(self, name: str, default: Any = None) -> Any:
         if self._iface is None:
@@ -427,12 +411,7 @@ class DaemonWorker(QThread):
                 "keyboard": self._last_keyboard,
                 "power": self._last_power,
                 "capabilities": self._last_capabilities,
-                "usage": {
-                    "cpu_percent": 0, "cpu_temp_c": None, "cpu_freq_mhz": None,
-                    "gpu_percent": None, "gpu_temp_c": None, "gpu_freq_mhz": None,
-                    "gpu_available": False, "memory_percent": 0, "swap_percent": 0,
-                    "disks": [],
-                },
+                "usage": _empty_usage(),
                 "cpuHistory": list(self._cpu_history),
                 "gpuHistory": list(self._gpu_history),
                 "lastUpdate": datetime.now().strftime("%H:%M:%S"),
@@ -450,7 +429,11 @@ class DaemonWorker(QThread):
             self.writeFinished.emit(action, False, "error.daemon", "")
             return
         try:
-            self._call(method, *args)
+            signature = BYTE_METHODS.get(method)
+            if signature is not None:
+                self._call_bytes(method, args, signature)
+            else:
+                self._call(method, *args)
         except WorkerError as error:
             self.writeFinished.emit(action, False, error.key, error.detail)
             return
@@ -485,18 +468,7 @@ class DaemonWorker(QThread):
             "keyboard": self._last_keyboard,
             "power": self._last_power,
             "capabilities": self._last_capabilities,
-            "usage": {
-                "cpu_percent": 0,
-                "cpu_temp_c": None,
-                "cpu_freq_mhz": None,
-                "gpu_percent": None,
-                "gpu_temp_c": None,
-                "gpu_freq_mhz": None,
-                "gpu_available": False,
-                "memory_percent": 0,
-                "swap_percent": 0,
-                "disks": [],
-            },
+            "usage": _empty_usage(),
             "cpuHistory": list(self._cpu_history),
             "gpuHistory": list(self._gpu_history),
             "lastUpdate": datetime.now().strftime("%H:%M:%S"),
@@ -594,7 +566,6 @@ class Backend(QObject):
     languageChanged = Signal()
     errorChanged = Signal()
     busyChanged = Signal()
-    assetsChanged = Signal()
     autostartChanged = Signal()
     trayAvailableChanged = Signal()
     quittingChanged = Signal()
@@ -619,10 +590,6 @@ class Backend(QObject):
         self._tray_signature: tuple[int, str] | None = None
 
         self._appearance = self._load_appearance()
-        self._palette = dict(FALLBACK_PALETTE)
-        self._wallpaper_path = self._find_asset("wallpaper") or DEFAULT_WALLPAPER
-        self._logo_path = self._find_asset("logo") or DEFAULT_LOGO
-        self._palette = _extract_palette(self._wallpaper_path)
         self._theme = self._compute_theme()
 
         self._autostart = False
@@ -651,18 +618,7 @@ class Backend(QObject):
             "keyboard": _parse_keyboard(None),
             "power": _parse_power(None),
             "capabilities": {},
-            "usage": {
-                "cpu_percent": 0,
-                "cpu_temp_c": None,
-                "cpu_freq_mhz": None,
-                "gpu_percent": None,
-                "gpu_temp_c": None,
-                "gpu_freq_mhz": None,
-                "gpu_available": False,
-                "memory_percent": 0,
-                "swap_percent": 0,
-                "disks": [],
-            },
+            "usage": _empty_usage(),
             "cpuHistory": [],
             "gpuHistory": [],
             "lastUpdate": "--",
@@ -687,9 +643,9 @@ class Backend(QObject):
     def theme(self) -> dict[str, Any]:
         return self._theme
 
-    @Property("QVariantMap", notify=themeChanged)
+    @Property("QVariantMap", constant=True)
     def palette(self) -> dict[str, Any]:
-        return self._palette
+        return PALETTE
 
     @Property(str, notify=languageChanged)
     def language(self) -> str:
@@ -720,33 +676,6 @@ class Backend(QObject):
     @Property(bool, notify=busyChanged)
     def busy(self) -> bool:
         return self._busy
-
-    @Property(str, notify=assetsChanged)
-    def wallpaperUrl(self) -> str:
-        return self._asset_url(self._wallpaper_path)
-
-    @Property(str, notify=assetsChanged)
-    def logoUrl(self) -> str:
-        return self._asset_url(self._logo_path)
-
-    @Property(bool, notify=assetsChanged)
-    def wallpaperIsCustom(self) -> bool:
-        return self._find_asset("wallpaper") is not None
-
-    @Property(bool, notify=assetsChanged)
-    def logoIsCustom(self) -> bool:
-        return self._find_asset("logo") is not None
-
-    @staticmethod
-    def _asset_url(path: Path) -> str:
-        if not path.exists():
-            return ""
-        url = QUrl.fromLocalFile(str(path))
-        try:
-            url.setQuery(f"v={path.stat().st_mtime_ns}")
-        except OSError:
-            pass
-        return url.toString()
 
     @Property(bool, constant=True)
     def startHidden(self) -> bool:
@@ -814,36 +743,13 @@ class Backend(QObject):
             self._busy = value
             self.busyChanged.emit()
 
-    def _workspace(self) -> Path:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        return DATA_DIR
-
-    def _find_asset(self, kind: str) -> Path | None:
-        candidates = [DATA_DIR / f"{kind}.{extension}" for extension in IMAGE_EXTENSIONS]
-        existing = []
-        for candidate in candidates:
-            try:
-                if candidate.exists():
-                    existing.append(candidate)
-            except OSError:
-                pass
-        if not existing:
-            return None
-        try:
-            return max(existing, key=lambda candidate: candidate.stat().st_mtime_ns)
-        except OSError:
-            return existing[0]
-
-    def _logo_icon(self) -> QIcon:
-        icon = QIcon(str(self._logo_path)) if self._logo_path.exists() else QIcon()
-        if icon.isNull():
-            app = QApplication.instance()
-            style = app.style() if isinstance(app, QApplication) else None
-            icon = style.standardIcon(QStyle.StandardPixmap.SP_ComputerIcon) if style else QIcon()
-        return icon
+    def _app_icon(self) -> QIcon:
+        app = QApplication.instance()
+        style = app.style() if isinstance(app, QApplication) else None
+        return style.standardIcon(QStyle.StandardPixmap.SP_ComputerIcon) if style else QIcon()
 
     def _refresh_app_icon(self) -> None:
-        icon = self._logo_icon()
+        icon = self._app_icon()
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.setWindowIcon(icon)
@@ -855,9 +761,7 @@ class Backend(QObject):
     @staticmethod
     def _default_size(aspect: str) -> tuple[int, int]:
         presets = RESOLUTION_PRESETS.get(aspect, RESOLUTION_PRESETS["16:9"])
-        if aspect == "16:9":
-            return 1600, 900
-        return 1440, 900
+        return presets[-1]
 
     def _load_appearance(self) -> dict[str, Any]:
         def value(key: str, default: Any) -> Any:
@@ -875,126 +779,22 @@ class Backend(QObject):
         if (width, height) not in RESOLUTION_PRESETS[aspect]:
             width, height = self._default_size(aspect)
 
-        def number(key: str, default: float, low: float, high: float) -> float:
-            try:
-                return min(high, max(low, float(value(key, default))))
-            except (TypeError, ValueError):
-                return default
-
-        appearance = {
+        return {
             "mode": mode,
-            "accent": str(value("accent", "") or ""),
-            "surface": str(value("surface", "") or ""),
-            "textColor": str(value("textColor", "") or ""),
-            "opacity": number("opacity", -1.0, -1.0, 1.0),
-            "blurPx": int(number("blurPx", 24, 0, 40)),
-            "brandTitle": str(value("brandTitle", "CLEVO")),
-            "brandSubtitle": str(value("brandSubtitle", "CONTROL")),
             "aspect": aspect,
             "displayWidth": width,
             "displayHeight": height,
-            "scale": int(number("scale", 100, 50, 200)),
-            "animationSpeed": int(number("animationSpeed", 100, 50, 200)),
-            "animationsEnabled": str(value("animationsEnabled", "true")).lower() in ("1", "true", "yes"),
         }
-        if not appearance["accent"] or not QColor(appearance["accent"]).isValid():
-            appearance["accent"] = ""
-        if not appearance["surface"] or not QColor(appearance["surface"]).isValid():
-            appearance["surface"] = ""
-        if not appearance["textColor"] or not QColor(appearance["textColor"]).isValid():
-            appearance["textColor"] = ""
-        return appearance
 
     def _store_appearance(self) -> None:
         for key, value in self._appearance.items():
             self._settings.setValue(key, value)
 
     def _compute_theme(self) -> dict[str, Any]:
-        palette = self._palette
-        primary = _rgb_from(palette.get("primary")) or FALLBACK_PALETTE["primary"]
-        secondary = _rgb_from(palette.get("secondary")) or FALLBACK_PALETTE["secondary"]
-        accent = _rgb_from(QColor(self._appearance["accent"]).getRgb()) if self._appearance["accent"] else None
-        if accent:
-            rotated = _rotate_hue(accent, 45)
-            primary = accent
-            secondary = palette["secondary"] if _color_distance(accent, rotated) < 12 else _normalize_accent(rotated, 0.66)
-
         dark = self._appearance["mode"] == "dark"
-        text_override = (
-            _rgb_from(QColor(self._appearance["textColor"]).getRgb())
-            if self._appearance["textColor"]
-            else None
-        )
-        if text_override:
-            text_primary = _hex(text_override)
-            text_secondary = _argb(text_override, 0.72)
-            text_muted = _argb(text_override, 0.52)
-            text_faint = _argb(text_override, 0.38)
-            border = _argb(text_override, 0.18)
-        elif dark:
-            text_primary = "#ffffff"
-            text_secondary = "#B8FFFFFF"
-            text_muted = "#8CFFFFFF"
-            text_faint = "#66FFFFFF"
-            border = "#33FFFFFF"
-        else:
-            text_primary = "#111417"
-            text_secondary = "#C714181C"
-            text_muted = "#9914181C"
-            text_faint = "#7314181C"
-            border = "#2914181C"
-
-        surface_rgb = (
-            _rgb_from(QColor(self._appearance["surface"]).getRgb())
-            if self._appearance["surface"]
-            else ([0, 0, 0] if dark else [255, 255, 255])
-        )
-        opacity = self._appearance["opacity"]
-        if opacity is None or opacity < 0:
-            opacity = 0.42 if dark else 0.55
-        duration = 0
-        if self._appearance["animationsEnabled"]:
-            speed = max(50, min(200, self._appearance["animationSpeed"]))
-            duration = round(260 * 100 / speed)
-
-        return {
-            "mode": self._appearance["mode"],
-            "dark": dark,
-            "accent": _hex(primary),
-            "secondary": _hex(secondary),
-            "accentSoft": _argb(primary, 0.28),
-            "accentBorder": _argb(primary, 0.40),
-            "accentStrong": _argb(primary, 0.42),
-            "accentHover": _argb(primary, 0.52),
-            "accentShadow": _argb(primary, 0.45),
-            "textPrimary": text_primary,
-            "textSecondary": text_secondary,
-            "textMuted": text_muted,
-            "textFaint": text_faint,
-            "border": border,
-            "divider": border,
-            "hover": "#14FFFFFF" if dark else "#0D000000",
-            "hoverSoft": "#0AFFFFFF" if dark else "#08000000",
-            "selected": "#1FFFFFFF" if dark else "#14000000",
-            "surface": _argb(surface_rgb, opacity),
-            "surfaceSolid": _argb(surface_rgb, max(opacity, 0.92)),
-            "modal": "#EB0E0E12" if dark else "#F2FAFAFC",
-            "tooltip": "#CC000000" if dark else "#F2FFFFFF",
-            "danger": "#F87171" if dark else "#B91C1C",
-            "dangerSoft": "#24F87171" if dark else "#1FB91C1C",
-            "success": "#4ADE80" if dark else "#15803D",
-            "successSoft": "#1F4ADE80" if dark else "#1F15803D",
-            "warning": "#FBBF24" if dark else "#B45309",
-            "warningSoft": "#24FBBF24" if dark else "#1FB45309",
-            "info": "#60A5FA" if dark else "#1D4ED8",
-            "infoSoft": "#2460A5FA" if dark else "#1F1D4ED8",
-            "motionDuration": duration,
-            "animationsEnabled": self._appearance["animationsEnabled"],
-            "designWidth": 1600,
-            "designHeight": self.designHeight,
-            "windowWidth": self._appearance["displayWidth"],
-            "windowHeight": self._appearance["displayHeight"],
-        }
+        theme = dict(DARK_THEME if dark else LIGHT_THEME)
+        theme["designHeight"] = self.designHeight
+        return theme
 
     def _theme_dirty(self) -> None:
         self._theme = self._compute_theme()
@@ -1002,41 +802,11 @@ class Backend(QObject):
 
     @Slot(str, "QVariant")
     def setAppearance(self, key: str, value: Any) -> None:
-        appearance = self._appearance
-        if key == "mode" and value in ("dark", "light"):
-            appearance["mode"] = value
-        elif key in ("accent", "surface", "textColor"):
-            text = "" if value is None else str(value)
-            color = QColor(text) if text else QColor()
-            appearance[key] = color.name() if color.isValid() else ""
-        elif key == "opacity":
-            try:
-                appearance["opacity"] = min(1.0, max(-1.0, float(value)))
-            except (TypeError, ValueError):
-                return
-        elif key == "blurPx":
-            try:
-                appearance["blurPx"] = min(40, max(0, int(value)))
-            except (TypeError, ValueError):
-                return
-        elif key == "brandTitle":
-            appearance["brandTitle"] = str(value)[:40]
-        elif key == "brandSubtitle":
-            appearance["brandSubtitle"] = str(value)[:40]
-        elif key == "animationSpeed":
-            try:
-                appearance["animationSpeed"] = min(200, max(50, int(value)))
-            except (TypeError, ValueError):
-                return
-        elif key == "animationsEnabled":
-            appearance["animationsEnabled"] = bool(value)
-        elif key == "scale":
-            try:
-                appearance["scale"] = min(200, max(50, int(value)))
-            except (TypeError, ValueError):
-                return
-        else:
+        if key != "mode" or value not in ("dark", "light"):
             return
+        if self._appearance["mode"] == value:
+            return
+        self._appearance["mode"] = value
         self._store_appearance()
         self.appearanceChanged.emit()
         self._theme_dirty()
@@ -1058,102 +828,7 @@ class Backend(QObject):
 
     @Slot()
     def resetDisplay(self) -> None:
-        self.setDisplay("16:9", 1600, 900)
-
-    # -------------------------------------------------------------------- assets
-
-    def _save_asset(self, kind: str, source: str) -> bool:
-        path = Path(source)
-        if not path.is_file():
-            return False
-        extension = path.suffix.lower().lstrip(".") or "png"
-        if extension not in IMAGE_EXTENSIONS:
-            extension = "png"
-        try:
-            directory = self._workspace()
-            target = directory / f"{kind}.{extension}"
-            temporary = directory / f".{kind}.{extension}.tmp"
-            shutil.copyfile(path, temporary)
-            temporary.replace(target)
-            for old in IMAGE_EXTENSIONS:
-                if old == extension:
-                    continue
-                try:
-                    (directory / f"{kind}.{old}").unlink()
-                except OSError:
-                    pass
-        except OSError as error:
-            try:
-                temporary.unlink()
-            except (OSError, UnboundLocalError):
-                pass
-            self._set_error_raw(str(error), sticky=True)
-            return False
-        if kind == "wallpaper":
-            self._wallpaper_path = target
-            self._palette = _extract_palette(target)
-        else:
-            self._logo_path = target
-            self._refresh_app_icon()
-        self._theme_dirty()
-        self.assetsChanged.emit()
-        return True
-
-    def _clear_asset(self, kind: str) -> bool:
-        removed = False
-        for extension in IMAGE_EXTENSIONS:
-            try:
-                (DATA_DIR / f"{kind}.{extension}").unlink()
-                removed = True
-            except FileNotFoundError:
-                pass
-            except OSError:
-                pass
-        if kind == "wallpaper":
-            self._wallpaper_path = DEFAULT_WALLPAPER
-            self._palette = _extract_palette(self._wallpaper_path)
-        else:
-            self._logo_path = DEFAULT_LOGO
-            self._refresh_app_icon()
-        self._theme_dirty()
-        self.assetsChanged.emit()
-        return removed
-
-    @Slot()
-    def chooseWallpaper(self) -> None:
-        if QApplication.instance() is None:
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            None,
-            self._localized("dialog.wallpaper"),
-            str(Path.home()),
-            "Images (*.png *.jpg *.jpeg *.webp *.gif *.svg *.bmp)",
-        )
-        if path and self._save_asset("wallpaper", path):
-            self._notify(self._localized("notice.wallpaperSaved"))
-
-    @Slot()
-    def resetWallpaper(self) -> None:
-        if self._clear_asset("wallpaper"):
-            self._notify(self._localized("notice.wallpaperReset"))
-
-    @Slot()
-    def chooseLogo(self) -> None:
-        if QApplication.instance() is None:
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            None,
-            self._localized("dialog.logo"),
-            str(Path.home()),
-            "Images (*.png *.jpg *.jpeg *.webp *.gif *.svg *.bmp)",
-        )
-        if path and self._save_asset("logo", path):
-            self._notify(self._localized("notice.logoSaved"))
-
-    @Slot()
-    def resetLogo(self) -> None:
-        if self._clear_asset("logo"):
-            self._notify(self._localized("notice.logoReset"))
+        self.setDisplay("16:9", *self._default_size("16:9"))
 
     # -------------------------------------------------------------------- daemon
 
@@ -1235,6 +910,16 @@ class Backend(QObject):
         if rgb is None:
             return
         self._enqueue("keyboard", "SetKeyboardZone", (zone, rgb[0], rgb[1], rgb[2]))
+
+    @Slot(int)
+    def setScreenBrightness(self, percent: int) -> None:
+        if not set_backlight(percent):
+            self._set_error_key("error.backlight")
+
+    @Slot(int)
+    def setOutputVolume(self, percent: int) -> None:
+        if not set_volume(percent):
+            self._set_error_key("error.volume")
 
     @Slot(str, int, int, int)
     def setChargeThresholds(self, battery: str, start: int, end: int, enabled: int) -> None:
@@ -1350,7 +1035,7 @@ class Backend(QObject):
     def enableTray(self) -> None:
         if self._tray is not None:
             return
-        icon = self._logo_icon()
+        icon = self._app_icon()
         self._refresh_app_icon()
         self._tray_available = QSystemTrayIcon.isSystemTrayAvailable()
         self.trayAvailableChanged.emit()

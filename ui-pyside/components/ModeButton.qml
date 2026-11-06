@@ -9,7 +9,7 @@ Rectangle {
     signal clicked()
 
     implicitHeight: 42
-    radius: 8
+    radius: 4
     color: !enabled
            ? controlTh.hoverSoft
            : (control.danger ? (mouse.containsMouse ? controlTh.dangerSoft : controlTh.hoverSoft)
@@ -30,7 +30,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             visible: control.selected
             text: "✓"
-            color: "#ffffff"
+            color: control.controlTh.textPrimary
             font.pixelSize: 13
             font.bold: true
         }
@@ -39,7 +39,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: control.label
             color: control.danger ? control.controlTh.danger
-                                  : (control.selected ? "#ffffff" : control.controlTh.textSecondary)
+                                  : (control.selected ? control.controlTh.textPrimary : control.controlTh.textSecondary)
             font.pixelSize: 12
             font.weight: control.selected ? Font.DemiBold : Font.Medium
             elide: Text.ElideRight

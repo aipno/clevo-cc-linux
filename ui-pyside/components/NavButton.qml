@@ -11,7 +11,7 @@ Rectangle {
 
     implicitHeight: 40
     implicitWidth: label === "" ? 40 : 164
-    radius: 8
+    radius: 4
     color: selected ? controlTh.accentSoft
                     : (mouse.containsMouse ? (danger ? controlTh.dangerSoft : controlTh.hover)
                                            : "transparent")
