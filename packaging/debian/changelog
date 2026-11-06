@@ -1,0 +1,72 @@
+clevo-cc-linux (0.2.2-1) unstable; urgency=medium
+
+  * Restore capabilities and profile listing through GCMD when AppSettings
+    pages are unavailable.
+  * Add the power and battery page, desktop power mode switching, battery
+    status and charge threshold controls.
+  * Add tray-only UI login autostart and complete read-only doctor diagnostics.
+
+ -- BoringNeko <noreply@github.com>  Sun, 11 Oct 2026 00:00:00 +0800
+
+clevo-cc-linux (0.2.1-1) unstable; urgency=medium
+
+  * Restrict keyboard lighting to off and static modes, removing audio-driven
+    and animated lighting paths.
+  * Simplify the color-only preview and update package metadata.
+
+ -- BoringNeko <noreply@github.com>  Sun, 04 Oct 2026 00:00:00 +0000
+
+clevo-cc-linux (0.2.0-1) unstable; urgency=medium
+
+  * Persist the fan mode, performance mode and custom fan curve, and replay
+    them on startup, so they survive a reboot (the EC forgets on power loss).
+  * Capture the machine's real factory fan curve on a cold boot and serve it
+    over D-Bus, so "restore default" no longer relies on a hardcoded table.
+  * Fix the installer so an upgrade actually updates: reload a stale kernel
+    module when its srcversion differs, rebuild an out-of-date UI instead of
+    reusing it, and stop a running UI before replacing its files.
+
+ -- BoringNeko <noreply@github.com>  Sun, 27 Sep 2026 00:00:00 +0000
+
+clevo-cc-linux (0.1.5-1) unstable; urgency=medium
+
+  * Add the hardware overview cards for CPU/GPU, memory, swap and disk usage.
+  * Organize the UI into overview and fan pages with configurable transitions.
+
+ -- BoringNeko <noreply@github.com>  Thu, 24 Sep 2026 00:00:00 +0000
+
+clevo-cc-linux (0.1.4-1) unstable; urgency=medium
+
+  * Add an optional Electron shell alongside Tauri 2, sharing the same React
+    frontend and Rust backend commands (for hosts where WebKitGTK fails on the
+    NVIDIA proprietary driver).
+  * Make the UI backend shell-agnostic: a headless build exposes a localhost
+    HTTP bridge (`--serve`) the Electron main process proxies.
+  * Release the Electron renderer when the window is closed, keeping the tray
+    and backend alive.
+
+ -- clevo-cc-linux  Wed, 23 Sep 2026 00:00:00 +0000
+
+clevo-cc-linux (0.1.3-1) unstable; urgency=medium
+
+  * Add a `customize` fan mode.
+  * Add a custom fan curve editor (command 14).
+  * Add temperature readings and the verified command-12 offsets.
+
+ -- clevo-cc-linux  Wed, 23 Sep 2026 00:00:00 +0000
+
+clevo-cc-linux (0.1.2-1) unstable; urgency=medium
+
+  * Fix NVIDIA exit crash (core dump on every close) by moving Skia to CPU.
+  * Close the window to the tray instead of quitting.
+  * Refresh the tray performance-mode menu after a switch.
+  * Fill a 16:10 window without black bands; honour the ratio in the design
+    surface and raise the scale ceiling so 4K presets fill the screen too.
+
+ -- clevo-cc-linux  Tue, 22 Sep 2026 00:00:00 +0000
+
+clevo-cc-linux (0.1.1-1) unstable; urgency=medium
+
+  * Initial packaging.
+
+ -- clevo-cc-linux  Sun, 13 Sep 2026 00:00:00 +0000
