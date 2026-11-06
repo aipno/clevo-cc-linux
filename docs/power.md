@@ -88,7 +88,7 @@ end = 80
 ```
 
 未加载新驱动时显示「当前 Linux 驱动未提供充电阈值接口」。原生控制验证和写入
-失败排查见下文；协议细节与实测记录见 [hardware-notes.md](hardware-notes.md) §17。
+失败排查见下文；协议细节与实测记录见 [hardware-notes.md](hardware-notes.md) §16。
 
 ## UI 与 KDE 状态差异
 
@@ -141,16 +141,15 @@ provider，其他驱动的 profile 不会被误当成 Clevo 接口。
 
 ## 安装后验收
 
-先完成构建和测试，再安装新驱动、daemon 与对应 UI：
+先完成构建和测试，再安装新驱动与 daemon：
 
 ```bash
 dbus-run-session -- cargo test --workspace
 bash scripts/tests-kernel-profile.sh
 bash scripts/tests-kernel-charge.sh
 cargo build --release -p clevod -p clevo-cc-cli
-# Electron 用户；安装器构建 UI 并重新加载旧驱动、重启 daemon。
-sudo packaging/install.sh --bin-dir target/release --enable --electron
-# Tauri 用户用 --ui 替代 --electron。
+# 安装器会重新加载旧驱动并重启 daemon。
+sudo packaging/install.sh --bin-dir target/release --enable
 ```
 
 ```bash
@@ -223,10 +222,7 @@ dbus-run-session -- cargo test --workspace
 bash scripts/tests-kernel-gcmd.sh
 bash scripts/tests-kernel-profile.sh
 bash scripts/tests-kernel-charge.sh
-pnpm --dir ui test
-pnpm --dir ui build
-dbus-run-session -- cargo test --manifest-path ui/src-tauri/Cargo.toml
-dbus-run-session -- cargo test --manifest-path ui/src-tauri/Cargo.toml --no-default-features
+python3 -m unittest discover -s ui-pyside/tests -v
 ```
 
 覆盖档位校验、电池路径绑定、授权拒绝、读回不匹配、失败恢复、旧配置迁移和重放。

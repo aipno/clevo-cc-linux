@@ -52,7 +52,8 @@ UI added.
   written — not a hardcoded table — and a warm restart is never mistaken for a
   cold one.
 - **Keyboard RGB**: hardware-selects either per-key ITE `048d:8910` USB HID
-  control or the verified single-zone RGB15 ACPI-DCHU path. The local path also
+  control or the verified single-zone RGB15 ACPI-DCHU path (both P15 23
+  `kb_type=6` and P16 24 `kb_type=38` verified on hardware). The local path also
   exposes the standard `clevo::kbd_backlight` LED class device for KDE and
   PowerDevil, with raw brightness `0..191` and an approximately 0.3-second
   software colour fade; `clevod` persists the user configuration.
@@ -63,18 +64,16 @@ UI added.
   hardware is reported explicitly. Native read/write of an enabled 40–80% window
   is verified on the local machine; a complete charging cycle and reboot replay
   still need hardware acceptance testing. See [`docs/power.md`](docs/power.md).
-- **Desktop UI**: a React frontend that runs under either **Tauri 2** (default)
-  or **Electron**, talking only over D-Bus; glass dashboard, custom title bar, an
-  overview, fan, RGB and power pages, an editable fan curve, light/dark themes,
-  custom accent colour/logo/wallpaper, a
-  built-in colour picker, display settings (aspect ratio / resolution / zoom, all
-  remembered across restarts) and compatibility options. Electron avoids the
-  WebKitGTK crashes on the NVIDIA driver — see [`docs/electron.md`](docs/electron.md).
+- **Desktop UI**: a PySide6 + QML app ([`ui-pyside/`](ui-pyside/README.md)) that
+  talks only over D-Bus; glass dashboard, custom title bar, an overview, fan, RGB
+  and power pages, an editable fan curve, light/dark themes, custom accent
+  colour/logo/wallpaper, a built-in colour picker and display settings (aspect
+  ratio / resolution, remembered across restarts).
 - **System tray**: a native menu that switches the performance mode (`▶` marks
   the active one), opens the control center and quits; closing the window returns
   to the tray and keeps the process running.
 - **Login autostart**: a switch in Settings > Application starts the current
-  user's UI in the tray at login, with no main window. Both shells support it;
+  user's UI in the tray at login, with no main window;
   see [`docs/autostart.md`](docs/autostart.md).
 - **Read-only diagnostics**: `clevo-cc --transport dbus doctor` checks hardware,
   services, permissions and configuration, including a full report on connection
@@ -92,7 +91,7 @@ UI added.
 ## Architecture
 
 ```
-UI (Tauri/Electron + React) ─┐
+UI (PySide6 + QML)          ─┐
 CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ clevod
                                                                ├─▶ kernel driver / acpi_call ─▶ firmware
                                                                └─▶ power_supply / platform_profile
@@ -110,7 +109,7 @@ CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ 
 |---|---|
 | Protocol / transport / CLI / daemon | Rust (`zbus`, `tokio`, `serde`) |
 | Kernel driver | C (ACPI platform driver, GPL-2.0-only, DKMS) |
-| Desktop UI | React + TypeScript + Vite + MUI; Tauri 2 or Electron shell |
+| Desktop UI | PySide6 + QML (Qt Quick) |
 | Integration | D-Bus, PolicyKit, systemd, udev, DKMS |
 
 ## Install
@@ -118,14 +117,15 @@ CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ 
 ```bash
 sudo packaging/install.sh                 # driver (DKMS) + daemon + D-Bus/polkit/systemd/udev/man
 sudo packaging/install.sh --enable        # and start clevod now
-sudo packaging/install.sh --enable --ui   # start clevod and install the Tauri 2 UI
-sudo packaging/install.sh --enable --electron  # ...or the Electron UI (recommended on NVIDIA)
 sudo packaging/uninstall.sh               # remove software; does not restore previous charge settings
+
+# Desktop UI (needs PySide6, run as the logged-in user)
+./ui-pyside/run.sh
 ```
 
 Preview first with `packaging/install.sh --dry-run`. Distribution packages (deb,
-rpm, AppImage) are built with `packaging/build-packages.sh` (output in `dist/`);
-an Arch/CachyOS `PKGBUILD` is also provided. See
+rpm) are built with `packaging/build-packages.sh` (output in `dist/`); an
+Arch/CachyOS `PKGBUILD` is also provided. See
 [`docs/install.md`](docs/install.md) for the full guide (options, upgrade,
 unprivileged sysfs access, troubleshooting).
 
@@ -160,7 +160,6 @@ optional unsupported features are skipped. The default mock backend stays offlin
 | [`docs/support-matrix.md`](docs/support-matrix.md) | Support matrix and distribution notes |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | Desktop UI pages, settings and tray guide (Chinese) |
 | [`docs/autostart.md`](docs/autostart.md) | Tray-only UI login autostart |
-| [`docs/electron.md`](docs/electron.md) | Electron shell: architecture, build, install |
 
 ## Notes
 

@@ -349,7 +349,8 @@ impl Service {
         );
     }
 
-    /// Return the firmware keyboard type (`6` is RGB15Color).
+    /// Return the firmware keyboard type (`6`/`22`/`38` use RGB15 on verified
+    /// machines; `38` is the COLORFUL P16 24 type).
     pub fn keyboard_firmware_type(&self) -> Option<u8> {
         match self.keyboard_firmware_type.load(Ordering::Relaxed) {
             UNKNOWN_KEYBOARD_TYPE => None,

@@ -5,14 +5,15 @@
 # Usage:
 #   scripts/run-tests.sh            # everything that can run without hardware
 #   scripts/run-tests.sh --rust     # Rust workspace only
-#   scripts/run-tests.sh --ui       # Tauri UI only
+#   scripts/run-tests.sh --ui       # Qt UI only
 #   scripts/run-tests.sh --kernel   # build the kernel module only
 #
 # Nothing here touches the hardware: the Rust and UI suites run against
 # hand-written fixtures, and the kernel step only compiles the module.
 #
-# Requirements: cargo, rustfmt, clippy, node + pnpm (UI), a session bus for the
-# D-Bus integration tests (dbus-run-session), kernel headers (kernel step).
+# Requirements: cargo, rustfmt, clippy, python3 + PySide6 (UI), a session bus
+# for the D-Bus integration tests (dbus-run-session), kernel headers (kernel
+# step).
 
 set -uo pipefail
 
@@ -81,51 +82,19 @@ if [ "$WANT_RUST" = 1 ]; then
 fi
 
 if [ "$WANT_UI" = 1 ]; then
-    if ! command -v node >/dev/null 2>&1; then
-        echo "!! skipping UI: node not found" >&2
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "!! skipping UI: python3 not found" >&2
+        FAILED=1
+    elif ! python3 -c "import PySide6" >/dev/null 2>&1; then
+        echo "!! skipping UI: PySide6 not installed" >&2
         FAILED=1
     else
-        step "UI: frontend dependencies"
-        if [ ! -d ui/node_modules ]; then
-            try pnpm --dir ui install --frozen-lockfile
-        fi
+        step "UI: Python compile"
+        try python3 -m compileall -q ui-pyside
 
-        step "UI: typecheck"
-        try ui/node_modules/.bin/tsc --noEmit -p ui/tsconfig.json
-
-        step "UI: frontend tests"
-        try bash -c "cd ui && ./node_modules/.bin/vitest run"
-
-        step "UI: Rust backend tests (incl. D-Bus)"
-        try bash -c "cd ui/src-tauri && $(command -v dbus-run-session >/dev/null 2>&1 \
-            && echo dbus-run-session -- || true) cargo test"
-
-        # The Electron shell's JS is not covered by vitest; at least parse it,
-        # and check that its handshake string matches the backend's.
-        step "UI: Electron shell syntax + handshake"
-        try node --check ui/electron/main.cjs
-        try node --check ui/electron/preload.cjs
-        try node scripts/tests-electron-preload.mjs
-        try node scripts/tests-electron-autostart.mjs
-        try scripts/tests-electron-bridge.sh
-
-        # The headless backend (no Tauri shell) must also build and pass its
-        # tests: it is what the Electron main process spawns.
-        step "UI: headless backend build + tests (Electron)"
-        try bash -c "cd ui/src-tauri && cargo test --no-default-features"
-        try bash -c "cd ui/src-tauri && cargo build --no-default-features"
-        try node scripts/tests-ui-autostart.mjs
-
-        # End-to-end: start the backend, drive the HTTP bridge, and (with a
-        # display and the Electron runtime downloaded) launch the real app.
-        # Self-skips without Electron, so CI without the runtime still passes.
-        step "UI: Electron end-to-end"
-        try scripts/electron-e2e.sh
-
-        # The Electron window must release its renderer on close (scheme 2),
-        # keeping the tray and backend alive, and recreate it on reopen.
-        step "UI: Electron tray/window release"
-        try scripts/electron-tray-release.sh
+        step "UI: Qt logic tests"
+        try env QT_QPA_PLATFORM=offscreen \
+            python3 -m unittest discover -s ui-pyside/tests -v
     fi
 fi
 
@@ -138,11 +107,6 @@ try scripts/tests-install-restart.sh
 # (fan_curve stays read-only). The installer must reload a stale module.
 step "Packaging: install.sh driver-reload logic"
 try scripts/tests-install-driver-reload.sh
-
-# A running desktop UI holds its own executable open; the installer must stop it
-# before copying, or the copy dies with ETXTBSY and leaves a half-updated tree.
-step "Packaging: install.sh UI-replace logic"
-try scripts/tests-install-ui-replace.sh
 
 if [ "$WANT_KERNEL" = 1 ]; then
     step "Kernel: GCMD argument ABI regression test"

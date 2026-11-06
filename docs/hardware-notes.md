@@ -937,153 +937,7 @@ so they can reach the daemon's PolicyKit gate. Denying writes in the bus policy
 would prevent any authentication prompt from ever appearing. Authorization is
 enforced by PolicyKit inside the daemon, not by the bus.
 
-## 15. WebKitGTK on the NVIDIA proprietary driver — `Gdk Error 71` (verified)
-
-Host: **COLORFUL P15 23**, RTX 4060 Laptop (Ada) on the **NVIDIA proprietary
-driver 610.57.04**, WebKitGTK **2.52.5**, KDE Plasma on Wayland.
-
-### 15.1 Symptom
-
-The Tauri UI never reaches the first frame. GTK aborts during toolkit startup:
-
-```
-Gdk-Message: Error 71 (Protocol error) dispatching to Wayland display.
-```
-
-It reproduces on **every** compositor and session type (KDE, GNOME, wlroots;
-Wayland and X11), so the wlroots-specific notes in
-[`support-matrix.md`](support-matrix.md) §5.4 are not the whole story. The
-failure is in WebKit's EGL/GBM buffer allocation, not in the compositor: with
-the proprietary driver WebKit cannot obtain a valid GBM buffer format and takes
-down the process before mapping the window.
-
-### 15.2 Two environment switches, very different blast radius
-
-| Variable | Effect |
-|---|---|
-| `WEBKIT_DISABLE_DMABUF_RENDERER=1` | Tear down the whole DMA-BUF renderer, **including the accelerated compositor**. The app starts, but `backdrop-filter` stops working (cards render too transparent) and painting falls back to CPU. |
-| `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` | Keep the GL compositor; only the buffer **transport** is switched to shared memory. The GBM allocation is bypassed, so the startup crash disappears **while hardware acceleration and blur stay enabled**. |
-
-`WEBKIT_DMABUF_RENDERER_DISABLE_GBM=1` and `..._BUFFER_FORMAT` exist too but did
-**not** fix the crash here (`DISABLE_GBM` reproduced `Error 71` unchanged;
-`FORCE_SHM` was the only switch that both started and kept acceleration).
-
-### 15.3 Decision
-
-The UI backend (`ui/src-tauri/src/prefs.rs::apply_launch_env`) and
-`scripts/run-ui.sh` **always** set `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` unless it
-is already present in the environment. This is a workaround for the driver, not
-a policy choice: it is harmless on drivers that do not need it, and it keeps the
-frosted-glass dashboard accelerated.
-
-The Settings → Compatibility "software rendering" switch is retained only as a
-heavier fallback for other broken drivers; it selects the
-`WEBKIT_DISABLE_DMABUF_RENDERER=1` sledgehammer and is no longer the default.
-
-Verification: a minimal WebKitGTK 4.1 page (Gtk + WebKitWebView) crashes with
-`Error 71` under the defaults, stays up with `FORCE_SHM=1`, and still returns a
-WebGL context (so the GPU path is alive) under `FORCE_SHM=1`.
-
-### 15.4 The NVIDIA exit crash (web process `eglTerminate`)
-
-Same host, driver bumped to **615.71.09**, WebKitGTK **2.52.6**. The UI starts and
-renders fine, but closing it dumps a core:
-
-```
-PID: 23825 (WebKitWebProces)   TID: 23932 (SkiaGPUWorker)
-Signal: 11 (SEGV) si_code: SEGV_MAPERR
-#0 libnvidia-eglcore.so.615.71.09 + 0x707419
-#1-#6 libwebkit2gtk-4.1.so.0
-#7 __call_tls_dtors (libc.so.6)
-```
-
-and the main thread:
-
-```
-#2 libnvidia-glsi.so.615.71.09 + 0x40155
-#3 _nv004glsi
-...
-#18 exit (libc.so.6)
-```
-
-**This is not the §15.1 bug under a new stack trace**, and `FORCE_SHM` does not
-cover it: it reproduces with and without `WEBKIT_DMABUF_RENDERER_FORCE_SHM`.
-
-#### Root cause (measured)
-
-The web process crashes *while exiting*, in the EGL teardown that the TLS
-destructors run. It is not a leak in the app and not about orphaning: the process
-is already inside `do_exit` when the crash happens.
-
-Watching the web process right after the window closes:
-
-```
-t=0.0s 704035:I ppid=850 thr=28 wchan=do_exit
-t=0.5s 704035:I ppid=850 thr=28 wchan=do_exit
-...
-t=5.0s 704035:gone
-```
-
-It sits in state `I` (idle) on `do_exit` for ~5 s with 28 threads winding down.
-Letting it finish makes the crash *more* likely, not less — waiting for the
-children to exit on their own produced 2 coredumps where cutting them off
-produced 0. So there is nothing the parent can do on the way out: any run of the
-normal teardown hits it.
-
-#### Fix
-
-Keep Skia off the GPU for the web process (`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`,
-set by `ui/src-tauri/src/prefs.rs::apply_launch_env`). The GPU state that
-`eglTerminate` trips over is then never set up.
-
-Measured on the real app, window closed, children allowed to finish exiting:
-
-| Env | Coredumps |
-|---|---|
-| default | **8/8** |
-| `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` | **0/8** |
-
-The accelerated compositor stays up, so the frosted `backdrop-filter` cards are
-unaffected. Screenshot diff of the running UI (1600x900) against the default:
-
-| Comparison | RMSE |
-|---|---|
-| default vs `SKIA_ENABLE_CPU_RENDERING` | **2.0 %** (visually identical) |
-| default vs `WEBKIT_DISABLE_DMABUF_RENDERER` | 4.6 % (blur visibly gone) |
-
-Candidates that also stop the crash but cost more: `WEBKIT_DISABLE_COMPOSITING_MODE=1`
-(0/4 coredumps) and `WEBKIT_DISABLE_DMABUF_RENDERER=1` (0/4) — both disable the
-accelerated compositor, so the glass effect is lost.
-`WEBKIT_HARDWARE_ACCELERATION_POLICY=NEVER` and `FORCE_SHM` do **not** help
-(2/2 crashes each).
-
-Counted by how many NVIDIA fds the web process holds: 5 with the GPU teardown
-present (crashes) versus 2 for the CPU paths (clean).
-
-#### Guard
-
-`scripts/check-webview-teardown.sh` reproduces this without hardware: it starts
-the app, records its WebKit children, closes the window, lets them exit, and fails
-if any child outlives the app or any coredump appears. Run it after any change to
-the UI's launch environment or to its WebKit/Tauri dependencies.
-
-#### What does *not* work
-
-- **`WEBKIT_EXEC_PATH` helper wrappers** (with `WEBKIT_QUIT_FAST=1`). The
-  variable does not exist on WebKitGTK 2.52.6 — the library only reads
-  `WEBKIT_DISABLE_DMABUF_RENDERER`, `WEBKIT_DMABUF_RENDERER_*`,
-  `WEBKIT_INJECTED_BUNDLE_PATH`, `WEBKIT_PROCESS_MODEL_*`, `WEBKIT_GST_*` and
-  friends — and its helper directory `/usr/lib/webkit2gtk-4.1` is hardcoded.
-  Children were launched straight from there and ignored the wrappers.
-  `LD_PRELOAD` is not an alternative: `ld.so` does not pass it to re-exec'd
-  helpers.
-- **Closing the WebView from a `WindowEvent` hook** (`CloseRequested` or
-  `Destroyed`). Both fire too late or are irrelevant; the child still runs its
-  teardown and crashes.
-- **Waiting for the children before exiting.** They crash on their own schedule,
-  and waiting made it worse (2 crashes vs 0 when cut short).
-
-## 16. 键盘 RGB HID / RGB15（实现与本机探测结论）
+## 15. 键盘 RGB HID / RGB15（实现与本机探测结论）
 
 二期键盘 RGB 按硬件分成两条后端。存在 ITE 829x 控制器时，
 `clevo-transport::keyboard` 走 USB HID；本机 COLORFUL P15 23 的内置键盘则由
@@ -1158,7 +1012,25 @@ USB HID 逐键控制。
 硬件，而不是三区协议失败。按 `docs/install.md` 完成的可逆手测中，静态红色保持
 35 秒未熄灭，说明实时 RGB15 控制和睡眠定时器关闭路径均已验证。
 
-## 17. Battery and desktop power (2026-10-11)
+### 15.1 COLORFUL P16 24 / kb_type=38 (2026-11-06)
+
+P16 24 的 command 13 返回 `kb_type=38`（`0x26`），不是 P15 23 的 `6`，但本机
+DSDT 的 `SCMD(0x67)` 分支相同：颜色走 `0xF0/0xF1/0xF2 + BGR`，亮度走
+`0xF40000xx`，开关/状态走 `0xE0..` 字。2026-11-06 在本机完成以下验证：
+
+- 内核 `keyboard_rgb` 节点写入 `mode static` + `all ff0000`，整块键盘变红；
+- daemon D-Bus `SetKeyboardZone(all, 0,255,0)`，键盘变绿，证明
+  daemon → D-Bus → 内核 → EC 全链路可用；
+- `SetKeyboardBrightness(20)` 变暗，`SetKeyboardMode(off)` 熄灭，`static`
+  恢复，`100` 恢复全亮；
+- `[keyboard]` 写入 `/etc/clevo-cc/clevod.toml`，重启 `clevod` 后颜色、亮度和
+  模式自动重放；
+- daemon 的 ACPI 键盘后端门槛扩展为 `6 / 22 / 38`。
+
+P16 24 仍只有单区静态颜色、亮度和开关，不支持逐键或灯效动画；DSDT 虽接受
+部分效果字，单区 EC 不产生动画（见上）。
+
+## 16. Battery and desktop power (2026-10-11)
 
 The standard power_supply read on COLORFUL P15 23 reported BAT0 present,
 capacity 100, status Full, cycle_count 0 and external power online. The matching

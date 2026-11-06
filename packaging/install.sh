@@ -7,9 +7,7 @@
 #   1. the kernel driver via DKMS (unless --no-driver),
 #   2. the clevod daemon and the D-Bus policy + PolicyKit action,
 #   3. the systemd unit,
-#   4. the udev rule and the clevo-cc group (unless --no-udev),
-#   5. optionally the desktop UI: --ui installs the Tauri 2 build, --electron
-#      installs the Electron build (each needs its binary built first).
+#   4. the udev rule and the clevo-cc group (unless --no-udev).
 #
 # Every step is reversible with packaging/uninstall.sh. Nothing is enabled or
 # started unless --enable is passed, and nothing is written to hardware.
@@ -23,9 +21,6 @@
 #   --bin-dir DIR    install prebuilt clevod/clevo-cc from DIR instead of building
 #   --no-driver      skip the kernel driver
 #   --no-udev        skip the udev rule and group
-#   --ui             install the Tauri 2 desktop UI (build it if missing or stale)
-#   --electron       install the Electron desktop UI (build it if missing or stale)
-#   --no-ui-build    with --ui/--electron, install an existing build without building
 #   --enable         enable + start clevod after installing
 #   --dry-run        print actions without changing anything
 #   -h, --help       this help
@@ -42,9 +37,6 @@ VERSION=""
 BIN_DIR=""
 WITH_DRIVER=1
 WITH_UDEV=1
-WITH_UI=0
-WITH_ELECTRON=0
-UI_BUILD=1
 ENABLE=0
 DRY_RUN=0
 
@@ -56,8 +48,6 @@ readonly DBUS_DIR="${PREFIX}/share/dbus-1/system.d"
 readonly POLKIT_DIR="${PREFIX}/share/polkit-1/actions"
 readonly UDEV_DIR="${PREFIX}/lib/udev/rules.d"
 readonly MAN_DIR="${PREFIX}/share/man"
-readonly APPS_DIR="${PREFIX}/share/applications"
-readonly ICONS_DIR="${PREFIX}/share/icons/hicolor"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -87,28 +77,6 @@ elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
 else
     RUSTUP_HOME_DIR="${HOME}/.rustup"
 fi
-
-# Stop a running desktop UI so its files can be replaced.
-#
-# `cp` cannot overwrite a binary that is currently executing: the write fails
-# with ETXTBSY ("text file busy"), and the install aborts partway through the
-# tree. Close the app instead of leaving a half-installed UI. `pkill` matches the
-# launcher name we install; the Electron backend child and its zygotes share the
-# path prefix and exit with the main process. Best effort: no process is fine.
-stop_running_ui() {
-    local pattern="$1" label="$2"
-    if ! pgrep -f "$pattern" >/dev/null 2>&1; then
-        return 0
-    fi
-    log "stopping the running $label so it can be replaced"
-    pkill -f "$pattern" 2>/dev/null || true
-    # Give it a moment to release the binaries before the copy.
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        pgrep -f "$pattern" >/dev/null 2>&1 || return 0
-        sleep 0.2
-    done
-    warn "$label is still running; the copy may fail with 'text file busy'"
-}
 
 find_cargo() {
     if command -v cargo >/dev/null 2>&1; then
@@ -154,7 +122,7 @@ write_file() {
     rm -f "$tmp"
 }
 
-usage() { sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # Reload the loaded clevo-cc module when it does not match the installed one.
 #
@@ -199,9 +167,6 @@ while (( $# )); do
         --bin-dir)    BIN_DIR="$2"; shift 2 ;;
         --no-driver)  WITH_DRIVER=0; shift ;;
         --no-udev)    WITH_UDEV=0; shift ;;
-        --ui)         WITH_UI=1; shift ;;
-        --electron)   WITH_ELECTRON=1; shift ;;
-        --no-ui-build) UI_BUILD=0; shift ;;
         --enable)     ENABLE=1; shift ;;
         --dry-run)    DRY_RUN=1; shift ;;
         -h|--help)    usage; exit 0 ;;
@@ -366,214 +331,6 @@ if (( WITH_UDEV )); then
     fi
 fi
 
-# --- 7. optional UI ----------------------------------------------------------
-#
-# Two independent shells can be installed: the Tauri 2 build (`--ui`) and the
-# Electron build (`--electron`). They install to different binary names and
-# desktop files so both can coexist; each reuses the same daemon over D-Bus.
-
-# Install one of the Tauri-shipped PNGs as an app icon at the right pixel size.
-install_hicolor_icons() {
-    local icon_name="$1"
-    for size in 32x32 128x128 128x128@2x; do
-        local src_icon="${REPO_ROOT}/ui/src-tauri/icons/${size}.png"
-        [[ -f "$src_icon" ]] || continue
-        local px
-        case "$size" in
-            32x32)      px=32 ;;
-            128x128)    px=128 ;;
-            128x128@2x) px=256 ;;
-        esac
-        run install -Dm644 "$src_icon" \
-            "${DESTDIR}${ICONS_DIR}/${px}x${px}/apps/${icon_name}.png"
-    done
-}
-
-refresh_desktop_caches() {
-    if (( ! DRY_RUN )) && command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "${DESTDIR}${APPS_DIR}" 2>/dev/null || true
-    fi
-    if (( ! DRY_RUN )) && command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        gtk-update-icon-cache -qtf "${DESTDIR}${ICONS_DIR}" 2>/dev/null || true
-    fi
-}
-
-# Run pnpm in ui/ as the invoking account under sudo (so the pnpm store and
-# node_modules stay the user's), like the Rust build above.
-ui_pnpm() {
-    local pnpm_bin
-    pnpm_bin="$(command -v pnpm || true)"
-    [[ -n "$pnpm_bin" ]] || die "pnpm not found; install it or build the UI yourself (cd ui && pnpm tauri build)"
-    local pnpm_dir
-    pnpm_dir="$(dirname "$pnpm_bin")"
-    if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-        sudo -u "$SUDO_USER" \
-            env CARGO_HOME="${CARGO_HOME_DIR:-}" RUSTUP_HOME="${RUSTUP_HOME_DIR:-}" \
-                PATH="${CARGO_HOME_DIR}/bin:${pnpm_dir}:${PATH}" \
-            sh -c "cd '${REPO_ROOT}/ui' && $*"
-    else
-        ( cd "${REPO_ROOT}/ui" && PATH="${pnpm_dir}:${PATH}" bash -c "$*" )
-    fi
-}
-
-install_tauri_ui() {
-    local ui_bin="${REPO_ROOT}/ui/src-tauri/target/release/clevo-cc-ui"
-    if [[ "$UI_BUILD" != "1" ]]; then
-        :
-    elif (( DRY_RUN )); then
-        printf '  [dry-run] pnpm install && pnpm tauri build (in ui/)\n'
-    else
-        # Rebuild when the binary is absent or older than its sources, so a
-        # backend/frontend change is not silently skipped (the old `! -x` guard
-        # reused a stale binary forever).
-        local ui_stale=0
-        if [[ ! -x "$ui_bin" ]]; then
-            ui_stale=1
-        elif [[ -n "$(find "${REPO_ROOT}/ui/src" "${REPO_ROOT}/ui/src-tauri/src" \
-                         "${REPO_ROOT}/ui/src-tauri/Cargo.toml" \
-                         -newer "$ui_bin" -print -quit 2>/dev/null)" ]]; then
-            ui_stale=1
-        fi
-        if (( ui_stale )); then
-            log "building the Tauri desktop UI (pnpm tauri build)"
-            ui_pnpm "pnpm install --frozen-lockfile && pnpm tauri build --no-bundle" \
-                || die "Tauri UI build failed"
-        fi
-    fi
-    if [[ ! -x "$ui_bin" && "$DRY_RUN" -eq 0 ]]; then
-        warn "Tauri UI binary not found at $ui_bin; build it with: cd ui && pnpm tauri build"
-        return
-    fi
-    log "installing the Tauri desktop UI"
-    if (( ! DRY_RUN )); then
-        # Anchored so it does not also match `clevo-cc-ui-electron`.
-        stop_running_ui "${PREFIX}/bin/clevo-cc-ui( |$)" "Tauri UI"
-    fi
-    run install -Dm755 "$ui_bin" "${DESTDIR}${PREFIX}/bin/clevo-cc-ui"
-    run install -Dm644 "${SCRIPT_DIR}/desktop/org.clevo.cc.ui.desktop" \
-        "${DESTDIR}${APPS_DIR}/org.clevo.cc.ui.desktop"
-    install_hicolor_icons "org.clevo.cc.ui"
-    refresh_desktop_caches
-}
-
-install_electron_ui() {
-    # The Electron build needs (a) the headless backend, (b) the frontend dist,
-    # (c) the Electron app itself. `pnpm electron:build` produces an AppImage,
-    # deb and rpm under ui/release/; here we only need a runnable app tree, so we
-    # build the backend + dist and install the `--no-bundle` unpacked app.
-    local backend="${REPO_ROOT}/ui/src-tauri/target/electron/release/clevo-cc-ui"
-    local unpacked="${REPO_ROOT}/ui/release/linux-unpacked"
-
-    if [[ "$UI_BUILD" == "1" && "$DRY_RUN" -eq 0 ]]; then
-        # Rebuild when the binary is absent or older than its sources. The old
-        # `! -x` guard meant a stale binary was reused forever, so a change to
-        # the backend never reached the installed app.
-        local backend_stale=0
-        if [[ ! -x "$backend" ]]; then
-            backend_stale=1
-        elif [[ -n "$(find "${REPO_ROOT}/ui/src-tauri/src" "${REPO_ROOT}/ui/src-tauri/Cargo.toml" \
-                         -newer "$backend" -print -quit 2>/dev/null)" ]]; then
-            backend_stale=1
-        fi
-        if (( backend_stale )); then
-            log "building the headless Electron backend"
-            local cargo_bin
-            cargo_bin="$(find_cargo)" || die "cargo not found; build ui/src-tauri first"
-            if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-                sudo -u "$SUDO_USER" \
-                    env CARGO_HOME="${CARGO_HOME_DIR:-}" RUSTUP_HOME="${RUSTUP_HOME_DIR:-}" \
-                        PATH="${CARGO_HOME_DIR}/bin:${PATH}" \
-                    sh -c "cd '${REPO_ROOT}/ui/src-tauri' && CARGO_TARGET_DIR=target/electron '${cargo_bin}' build --release --locked --no-default-features" \
-                    || die "Electron backend build failed"
-            else
-                ( cd "${REPO_ROOT}/ui/src-tauri" \
-                    && CARGO_TARGET_DIR=target/electron "$cargo_bin" build --release --locked --no-default-features ) \
-                    || die "Electron backend build failed"
-            fi
-        fi
-    fi
-
-    # Decide whether the unpacked app must be (re)built.
-    #
-    # The old guard only built when the directory was missing, so once a tree
-    # existed a UI change never reached the installation - it silently shipped a
-    # stale frontend. What matters is whether the packed app is older than its
-    # inputs, not whether the directory exists.
-    local unpacked_stale=0 stale_reason=""
-    local packed="$unpacked/resources/app.asar"
-    if [[ ! -d "$unpacked" ]]; then
-        unpacked_stale=1
-        stale_reason="missing"
-    elif [[ ! -f "$packed" ]]; then
-        unpacked_stale=1
-        stale_reason="no packed app.asar"
-    else
-        stale_reason="$(find "${REPO_ROOT}/ui/src" "${REPO_ROOT}/ui/electron" \
-                              "${REPO_ROOT}/ui/index.html" "${REPO_ROOT}/ui/package.json" \
-                              "$backend" \
-                              -newer "$packed" -print -quit 2>/dev/null || true)"
-        if [[ -n "$stale_reason" ]]; then
-            unpacked_stale=1
-        fi
-    fi
-
-    if [[ "$UI_BUILD" == "1" ]]; then
-        if (( DRY_RUN )); then
-            printf '  [dry-run] pnpm install && pnpm build && electron-builder --dir (in ui/)\n'
-        elif (( unpacked_stale )); then
-            log "building the Electron app (${stale_reason})"
-            # electron-builder takes the headless backend from
-            # src-tauri/target/electron/release/ (see ui/package.json
-            # extraResources). That path is exclusive to the no-Tauri build, so
-            # it cannot collide with the Tauri binary in target/release/.
-            ui_pnpm "pnpm install --frozen-lockfile && pnpm build && pnpm exec electron-builder --linux dir" \
-                || die "Electron build failed"
-        else
-            log "reusing the existing Electron build (up to date)"
-        fi
-    fi
-
-    if [[ ! -d "$unpacked" && "$DRY_RUN" -eq 0 ]]; then
-        warn "Electron app not found at $unpacked; build it with: cd ui && pnpm electron:build"
-        return
-    fi
-    log "installing the Electron desktop UI"
-    if (( ! DRY_RUN )); then
-        # A running Electron app holds its own executable open; without this the
-        # copy dies with ETXTBSY and leaves a partly-updated tree.
-        stop_running_ui "clevo-cc-ui-electron" "Electron UI"
-    fi
-    # The unpacked app tree goes under lib/; a tiny launcher in bin/ starts it.
-    run install -d "${DESTDIR}${PREFIX}/lib/clevo-cc-ui-electron"
-    if (( DRY_RUN )); then
-        printf '  [dry-run] copy %s -> %s\n' "$unpacked" "${PREFIX}/lib/clevo-cc-ui-electron"
-    else
-        # `--remove-destination` unlinks each target before writing, so a binary
-        # that is somehow still mapped does not fail the whole tree (plain `cp`
-        # would); it also guarantees the copy replaces rather than overwrites in
-        # place.
-        cp -a --remove-destination "$unpacked/." "${DESTDIR}${PREFIX}/lib/clevo-cc-ui-electron/"
-    fi
-    write_file "${DESTDIR}${PREFIX}/bin/clevo-cc-ui-electron" <<EOF
-#!/bin/sh
-# Launcher for the Electron build of the Clevo control center.
-exec "${PREFIX}/lib/clevo-cc-ui-electron/clevo-cc-ui-electron" "\$@"
-EOF
-    run chmod 0755 "${DESTDIR}${PREFIX}/bin/clevo-cc-ui-electron"
-    run install -Dm644 "${SCRIPT_DIR}/desktop/org.clevo.cc.ui.electron.desktop" \
-        "${DESTDIR}${APPS_DIR}/org.clevo.cc.ui.electron.desktop"
-    install_hicolor_icons "org.clevo.cc.ui.electron"
-    refresh_desktop_caches
-}
-
-if (( WITH_UI )); then
-    install_tauri_ui
-fi
-
-if (( WITH_ELECTRON )); then
-    install_electron_ui
-fi
-
 # --- 8. activate / restart -----------------------------------------------
 #
 # Two separate concerns, deliberately not sharing a flag:
@@ -619,6 +376,6 @@ Next steps:
   - start now:            sudo systemctl enable --now clevod
   - check:                systemctl status clevod
   - CLI through the bus:  clevo-cc --transport dbus fan status
-  - graphical UI:         run the clevo-cc-ui binary
+  - graphical UI:         run ui-pyside/run.sh (needs PySide6)
   - uninstall everything: sudo packaging/uninstall.sh
 EOF

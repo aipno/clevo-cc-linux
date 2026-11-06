@@ -31,9 +31,3 @@ Description: clevo-cc ACPI platform driver (DKMS)
  Out-of-tree kernel driver binding ACPI\CLV0001 that exposes Clevo fan
  monitoring and fan-mode control through hwmon and sysfs. Built for each
  installed kernel through DKMS.
-
-Package: clevo-cc-linux-ui
-Architecture: amd64
-Depends: ${shlibs:Depends}, ${misc:Depends}, clevo-cc-linux
-Description: Graphical control center for Clevo
- Tauri (GTK/WebKitGTK) desktop application for the clevo-cc-linux daemon.

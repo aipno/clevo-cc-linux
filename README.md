@@ -40,8 +40,9 @@
   存进 `/etc/clevo-cc/clevod.toml`，启动时重放（EC 断电即忘，重放先下发曲线再
   切 `custom`）。「还原默认」用的是守护进程在**冷启动、写入之前**从 EC 快照到
   的**本机真实出厂曲线**，不是硬编码表；热重启时不会把用户曲线误当成出厂值。
-- **键盘 RGB**：根据硬件启用 ITE `048d:8910` USB HID 逐键控制，或本机
-  RGB15 ACPI-DCHU 单区控制；本机同时提供 KDE/PowerDevil 可识别的
+- **键盘 RGB**：根据硬件启用 ITE `048d:8910` USB HID 逐键控制，或 RGB15
+  ACPI-DCHU 单区控制（P15 23 `kb_type=6` 与 P16 24 `kb_type=38` 均已真机验证）；
+  本机同时提供 KDE/PowerDevil 可识别的
   `clevo::kbd_backlight` 标准亮度接口（原始范围 `0..191`），颜色切换带约
   0.3 秒的软件渐变，配置由 `clevod` 持久化。
 - **守护进程**：`clevod` 是唯一接触硬件的长期进程，在系统 D-Bus 上提供
@@ -52,16 +53,14 @@
   本机已通过 D-Bus 设置并回读启用的 40–80% 窗口；完整充电周期和重启恢复待真机验收。
   内核 `platform_profile` 与四种性能模式共用写入路径，桌面切换会同步到 daemon。
   使用和真机验收见 [`docs/power.md`](docs/power.md)。
-- **桌面 UI**：React 前端，Tauri 2（默认）或 Electron 两个壳均可运行，只经 D-Bus
+- **桌面 UI**：PySide6 + QML 实现（[`ui-pyside/`](ui-pyside/README.md)），只经 D-Bus
   通信；玻璃拟态仪表盘、自绘标题栏、概览 / 风扇 / RGB / 电源与电池页面、CPU/GPU 硬件占用、内存与
   zram/swap、硬盘挂载占用、可拖拽编辑的风扇曲线、深浅色、自定义强调色/logo/壁纸、
-  自绘取色器、显示设置（比例/分辨率/缩放，重启记忆）、动画速度与开关、兼容性选项。
-  Electron 用于规避 WebKitGTK 在 NVIDIA 驱动上的崩溃，见
-  [`docs/electron.md`](docs/electron.md)。
+  自绘取色器、显示设置（比例/分辨率，重启记忆）、动画速度与开关。
 - **系统托盘**：原生菜单直接切换性能模式（`▶` 标记当前模式）、打开控制中心、退出；
   关闭窗口即回到托盘，进程继续常驻。
-- **UI 登录自启动**：设置 / 应用程序中可开关，登录时仅驻留托盘；支持 Tauri 与
-  Electron，配置属于当前用户，不需要 root。见 [`docs/autostart.md`](docs/autostart.md)。
+- **UI 登录自启动**：设置 / 应用程序中可开关，登录时仅驻留托盘；配置属于当前用户，
+  不需要 root。见 [`docs/autostart.md`](docs/autostart.md)。
 - **只读诊断**：`clevo-cc --transport dbus doctor` 检查硬件、服务、权限和配置，
   连接失败也输出完整报告与修复建议；支持 `--json`。见 [`docs/doctor.md`](docs/doctor.md)。
 - **安全默认**：写入默认关闭；`acpi_call` 传输只读；未验证的固件常量明确标注。
@@ -74,7 +73,7 @@
 ## 架构
 
 ```
-UI (Tauri/Electron + React) ─┐
+UI (PySide6 + QML)          ─┐
 CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ clevod
                                                                ├─▶ 内核驱动 / acpi_call ─▶ 固件
                                                                └─▶ power_supply / platform_profile
@@ -90,7 +89,7 @@ CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ 
 |---|---|
 | 协议层 / 传输 / CLI / 守护进程 | Rust（`zbus`、`tokio`、`serde`） |
 | 内核驱动 | C（ACPI platform driver，GPL-2.0-only，DKMS） |
-| 桌面 UI | React + TypeScript + Vite + MUI；壳可选 Tauri 2 或 Electron |
+| 桌面 UI | PySide6 + QML（Qt Quick） |
 | 集成 | D-Bus、PolicyKit、systemd、udev、DKMS |
 
 ## 安装
@@ -98,12 +97,13 @@ CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ 
 ```bash
 sudo packaging/install.sh                 # 装驱动(DKMS)+守护进程+D-Bus/polkit/systemd/udev/man
 sudo packaging/install.sh --enable        # 并立即启动 clevod
-sudo packaging/install.sh --enable --ui   # 立即启动 clevod 并安装 Tauri 2 UI
-sudo packaging/install.sh --enable --electron  # 改用 Electron UI（NVIDIA 驱动推荐）
 sudo packaging/uninstall.sh               # 卸载应用与系统集成；不恢复之前的充电策略
+
+# 桌面 UI（需要 PySide6，用登录用户运行）
+./ui-pyside/run.sh
 ```
 
-先用 `packaging/install.sh --dry-run` 预览。发行版包（deb / rpm / AppImage）
+先用 `packaging/install.sh --dry-run` 预览。发行版包（deb / rpm）
 用 `packaging/build-packages.sh` 构建（产物在 `dist/`）；另有
 `packaging/arch/PKGBUILD`（Arch/CachyOS）。
 完整说明（选项、升级、免 root 访问、排障）见
@@ -133,7 +133,6 @@ UI 的「电源与电池」页左侧显示外接电源与桌面模式，右侧�
 | [`docs/support-matrix.md`](docs/support-matrix.md) | 支持矩阵与发行版适配 |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | 桌面 UI 页面、设置与托盘使用说明 |
 | [`docs/autostart.md`](docs/autostart.md) | UI 登录自启动与仅驻留托盘 |
-| [`docs/electron.md`](docs/electron.md) | Electron 壳：架构、构建与安装 |
 
 ## 补充
 

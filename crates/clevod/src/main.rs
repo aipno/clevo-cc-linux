@@ -23,6 +23,15 @@ use clevo_transport::{
 use clevod::dbus::CcDaemon;
 use clevod::{config, DBUS_NAME, DBUS_PATH};
 
+/// Firmware keyboard types whose EC accepts the RGB15 command-103 path.
+///
+/// 6 is the COLORFUL P15 23 RGB15 type, 22 is the vendor's other RGB15 variant,
+/// and 38 (`0x26`) is the COLORFUL P16 24 type verified on 2026-11-06 against
+/// the same `SCMD(0x67)` DSDT handler.
+fn acpi_keyboard_type_supported(kb_type: Option<u8>) -> bool {
+    matches!(kb_type, Some(6 | 22 | 38))
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "clevod", version, about = "Clevo control-center daemon")]
 struct Args {
@@ -126,7 +135,7 @@ async fn main() -> ExitCode {
     }
     let keyboard = if args.mock.is_some() {
         None
-    } else if args.driver && matches!(firmware_keyboard_type, Some(6 | 22)) {
+    } else if args.driver && acpi_keyboard_type_supported(firmware_keyboard_type) {
         match AcpiKeyboard::discover() {
             Ok(Some(keyboard)) => {
                 info!(path = %keyboard.snapshot().info.path, "ACPI-DCHU RGB15 keyboard backend found");
@@ -221,4 +230,18 @@ async fn main() -> ExitCode {
     }
 
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::acpi_keyboard_type_supported;
+
+    #[test]
+    fn supported_acpi_keyboard_types_include_p16_24() {
+        for kb_type in [Some(6), Some(22), Some(38)] {
+            assert!(acpi_keyboard_type_supported(kb_type), "{kb_type:?}");
+        }
+        assert!(!acpi_keyboard_type_supported(Some(1)));
+        assert!(!acpi_keyboard_type_supported(None));
+    }
 }

@@ -1,13 +1,14 @@
 # 桌面 UI 使用说明
 
-Tauri 2 和 Electron 使用同一套前端，通过 `clevod` 的 D-Bus 接口读取和保存设置。
-用登录用户启动 UI，不要用 `sudo`。安装见 [install.md](install.md)，两种壳的区别
-见 [electron.md](electron.md)。
+桌面 UI 是 [`ui-pyside/`](../ui-pyside/README.md) 里的 PySide6 + QML 应用，通过
+`clevod` 的 D-Bus 接口读取和保存设置。用登录用户启动 UI，不要用 `sudo`。
 
 ```bash
-clevo-cc-ui            # Tauri
-clevo-cc-ui-electron   # Electron
+./ui-pyside/run.sh          # 打开控制中心
+./ui-pyside/run.sh --tray   # 只驻留托盘（登录自启动使用）
 ```
+
+依赖系统包 `pyside6`（Arch/CachyOS 包名）和正在运行的 `clevod`。
 
 ## 页面
 
@@ -41,12 +42,11 @@ PolicyKit 授权；未保存的开关或档位变化不会写入硬件。关闭�
 
 ## 设置与托盘
 
-设置包含外观、显示、应用程序及兼容性选项。显示设置调整应用窗口与缩放，不改变
+设置包含外观、显示、键盘灯和应用程序。显示设置调整应用窗口与缩放基准，不改变
 显示器分辨率。关闭主窗口后 UI 留在托盘，可从菜单重新打开、切换性能模式或退出。
 
 设置中的登录自启动属于当前用户，登录时只驻留托盘；daemon 的 systemd 启动
-与 UI 自启动分别配置。切换 Tauri/Electron 或移动程序后，在新程序内关闭并重新
-开启自启动以更新路径。操作与测试见 [autostart.md](autostart.md)。
+与 UI 自启动分别配置。操作与测试见 [autostart.md](autostart.md)。
 
 遇到授权失败、daemon 无法连接或接口缺失时，先运行：
 

@@ -1,5 +1,0 @@
-allowBuilds:
-  esbuild: true
-  sharp: true
-  electron: true
-  electron-builder: true

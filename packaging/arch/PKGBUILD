@@ -1,6 +1,6 @@
 # Maintainer: clevo-cc-linux
-# Arch/CachyOS package for the Clevo control center: clevod, the CLI, the
-# kernel driver (DKMS) and the Tauri UI.
+# Arch/CachyOS package for the Clevo control center: clevod, the CLI and the
+# kernel driver (DKMS). The Qt UI (ui-pyside) runs from source.
 #
 # Build locally with the sources checked out next to this file:
 #   cd packaging/arch && makepkg -si
@@ -15,12 +15,10 @@ arch=('x86_64')
 url="https://github.com/BoringNeko/Clevo-cc30-linux"
 license=('MIT' 'Apache' 'GPL2')
 depends=('dbus' 'polkit' 'glibc' 'gcc-libs' 'systemd-libs')
-makedepends=('cargo' 'rust' 'dkms' 'nodejs' 'npm' 'openssl' 'clang' 'llvm' 'pkgconf' 'systemd')
+makedepends=('cargo' 'rust' 'dkms' 'openssl' 'clang' 'llvm' 'pkgconf' 'systemd')
 optdepends=(
   'acpi_call-dkms: read-only fallback backend when the clevo-cc driver is absent'
-  'webkit2gtk-4.1: desktop UI'
-  'gtk3: desktop UI'
-  'pnpm: build the desktop UI (or use: npm i -g pnpm)'
+  'pyside6: desktop UI (run ui-pyside/run.sh from the source tree)'
 )
 install="${pkgname}.install"
 source=("${pkgname}-${pkgver}.tar.gz")
@@ -35,10 +33,6 @@ build() {
   cd "${srcdir}/clevo-cc-linux-${pkgver}"
   export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
   cargo build --release --locked -p clevod -p clevo-cc-cli
-  # The UI is optional; build it only when pnpm and the webkit stack are present.
-  if command -v pnpm >/dev/null && pkg-config --exists webkit2gtk-4.1 gtk+-3.0; then
-    ( cd ui && pnpm install --frozen-lockfile && pnpm tauri build --no-bundle )
-  fi
 }
 
 package() {
@@ -65,19 +59,6 @@ package() {
         "${pkgdir}/usr/src/clevo-cc-${pkgver}/Module.symvers" \
         "${pkgdir}/usr/src/clevo-cc-${pkgver}/modules.order"
   sed -i "s/@VERSION@/${pkgver}/g" "${pkgdir}/usr/src/clevo-cc-${pkgver}/dkms.conf"
-
-  # UI.
-  if [[ -x ui/src-tauri/target/release/clevo-cc-ui ]]; then
-    install -Dm755 ui/src-tauri/target/release/clevo-cc-ui "${pkgdir}/usr/bin/clevo-cc-ui"
-    install -Dm644 packaging/desktop/org.clevo.cc.ui.desktop \
-        "${pkgdir}/usr/share/applications/org.clevo.cc.ui.desktop"
-    for size in 32x32 128x128 128x128@2x; do
-      case "$size" in 32x32) px=32 ;; 128x128) px=128 ;; 128x128@2x) px=256 ;; esac
-      [[ -f "ui/src-tauri/icons/${size}.png" ]] && install -Dm644 \
-        "ui/src-tauri/icons/${size}.png" \
-        "${pkgdir}/usr/share/icons/hicolor/${px}x${px}/apps/org.clevo.cc.ui.png"
-    done
-  fi
 
   # Licenses.
   install -d "${pkgdir}/usr/share/licenses/${pkgname}"

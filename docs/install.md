@@ -1,7 +1,7 @@
 # 安装、升级与卸载
 
-本文档说明如何在真机上安装 `clevo-cc-linux`（守护进程 + CLI + 内核驱动 +
-可选的桌面 UI），以及如何干净地回到安装前的状态。
+本文档说明如何在真机上安装 `clevo-cc-linux`（守护进程 + CLI + 内核驱动），
+运行桌面 UI，以及如何干净地回到安装前的状态。
 
 > **适用范围**：唯一 A 级机型是 **COLORFUL P15 23**（Clevo 模具，INSYDE BIOS）。
 > 其他机型请先按 `hardware-notes.md` 校对 DSDT。支持等级见 `support-matrix.md`。
@@ -53,20 +53,11 @@ sudo packaging/install.sh --enable   # 顺带启用并启动 clevod
 --bin-dir DIR    使用 DIR 里预编译好的 clevod/clevo-cc，跳过 cargo 构建
 --no-driver      跳过驱动安装；已有驱动仍可使用，否则风扇控制依赖只读 acpi_call 回退
 --no-udev        不装 udev 规则、不建 clevo-cc 组
---ui             安装 Tauri 2 桌面 UI（缺失或过期时构建）
---electron       安装 Electron 桌面 UI（缺失或过期时构建）
---no-ui-build    配合上面两个，只装已有产物、不构建
 --enable         启动停止的服务并启用；已运行的 clevod 无论是否传此项都会重启
 --dry-run        只打印将要执行的操作
 ```
 
-> **`--ui` / `--electron` 会先停掉正在运行的 UI**。`cp` 无法覆盖正在执行的
-> 二进制（报 `文本文件 busy` / `ETXTBSY`），且安装会中途失败。安装器会先关闭
-> 同名 UI 再复制；重开应用即可。
->
-> **构建判据是"新鲜度"而非"是否存在"**：产物比源码旧时自动重建（前端 `ui/src`、
-> `ui/electron`、`index.html`、`package.json`，以及无壳后端二进制）。改动过 UI
-> 后直接重跑 `install.sh --electron` 即可，不必手动删 `ui/release/`。
+> 桌面 UI 不归安装器管理：装好系统组件后从源码目录运行 `ui-pyside/run.sh`。
 
 > 构建使用**当前用户**的 Rust 工具链（遵循标准的 `CARGO_HOME` / `RUSTUP_HOME`），
 > 不假设任何特定账号。若当前用户没有 Rust，请先自行
@@ -91,12 +82,11 @@ clevo-cc --transport dbus power status --json
 
 ### 电池、充电阈值与桌面模式
 
-第一次安装这些功能时同时更新驱动、daemon 和 UI：
+第一次安装这些功能时同时更新驱动和 daemon：
 
 ```bash
 cargo build --release -p clevod -p clevo-cc-cli
-sudo packaging/install.sh --bin-dir target/release --enable --electron
-# Tauri 用户将 --electron 换成 --ui。
+sudo packaging/install.sh --bin-dir target/release --enable
 clevo-cc --transport dbus power status --json
 ```
 
@@ -148,12 +138,13 @@ sudo systemctl start clevod
 本机 `kb_type=6` 是单区 RGB15，内核只提供 `mode off` / `mode static`：`static` 会重新
 开启整块键盘、写入颜色，并通过 `121/24 = 0` 关闭固件的键盘灯睡眠定时器；这只影响
 当前运行状态，不写入 Windows 的 AppSettings 持久化页。daemon 和 UI 也只保留关闭、
-静态颜色、亮度和分区写入，不启动灯效动画或音频采集。升级时同时更新驱动、daemon 和 UI：
+静态颜色、亮度和分区写入，不启动灯效动画或音频采集。升级时同时更新驱动和 daemon
+（UI 从源码运行，无需重装）：
 
 ```bash
 cd /path/to/clevo-cc30-linux-git
-sudo packaging/install.sh --enable --electron
-clevo-cc-ui-electron                   # 用登录用户启动，勿用 sudo
+sudo packaging/install.sh --enable
+./ui-pyside/run.sh                     # 用登录用户启动，勿用 sudo
 ```
 
 内核同时注册标准 LED class 设备，供 KDE/PowerDevil 等桌面组件调节亮度。
@@ -304,7 +295,7 @@ EC 断电即忘（[`hardware-notes.md` §13.3](hardware-notes.md)），是守护
 改过 `kernel/` 或 Rust 代码之后，**必须重装**才会生效：
 
 ```bash
-sudo packaging/install.sh --enable --electron  # DKMS + daemon/CLI + Electron UI
+sudo packaging/install.sh --enable  # DKMS + daemon/CLI
 cat /sys/module/clevo_cc/srcversion  # 与内核目录下的 .ko 比对
 modinfo -F srcversion kernel/clevo-cc/clevo-cc.ko
 ```
@@ -341,10 +332,10 @@ enable --now` 对已在运行的服务是空操作，换了二进制却不重启
 >
 > 手动重启：`sudo systemctl restart clevod`。
 
-**内核模块与用户态是分开的**：只改 Rust（`clevod` / CLI / UI）时，重装即可，
+**内核模块与用户态是分开的**：只改 Rust（`clevod` / CLI）时，重装即可，
 `.ko` 未变、`srcversion` 也不会变。
 
-仅升级 daemon/CLI 可跳过驱动和 UI 构建；已有驱动保持加载，安装器重启 daemon：
+仅升级 daemon/CLI 可跳过驱动；已有驱动保持加载，安装器重启 daemon：
 
 ```bash
 cargo build --release -p clevod -p clevo-cc-cli
@@ -415,52 +406,22 @@ hwmon 节点设为组可读。**加入该组等同授予写入 EC 的能力，�
 
 ## 4. 桌面 UI
 
-UI 有两个可选的壳，**共用同一套前端**：默认 **Tauri 2**，另有 **Electron**。
-两者都只通过 D-Bus 读取/控制，不直接接触硬件。完整说明见
-[desktop-ui.md](desktop-ui.md)，壳的差异见 [electron.md](electron.md)。
-
-### 4.1 Tauri 2（默认）
-
-需要 webkit 运行库：
+桌面 UI 是 PySide6 + QML 应用，只通过 D-Bus 读取/控制，不直接接触硬件。
+用登录用户运行，不要用 `sudo`：
 
 ```bash
-# Arch
-sudo pacman -S --needed webkit2gtk-4.1 gtk3
+# 依赖（Arch/CachyOS 包名；Debian/Ubuntu 用 python3-pyside6.qml）
+sudo pacman -S --needed pyside6
 
-# 构建（生成 ui/src-tauri/target/release/clevo-cc-ui）
-cd ui && pnpm install && pnpm tauri build
-
-# 安装二进制 + 桌面项 + 图标
-cd .. && sudo packaging/install.sh --ui
+./ui-pyside/run.sh          # 打开控制中心
+./ui-pyside/run.sh --tray   # 只驻留托盘
 ```
 
-### 4.2 Electron（NVIDIA 驱动推荐）
+页面与操作见 [desktop-ui.md](desktop-ui.md)。设置中的「登录自启动」属于当前
+用户，登录时仅驻留托盘；它与 systemd 的 `clevod` 开机启动独立，见
+[autostart.md](autostart.md)。
 
-在 NVIDIA 专有驱动上 WebKitGTK 有启动/退出崩溃（见 [electron.md](electron.md)），
-此时用 Electron 壳更稳：
-
-```bash
-# 需要 Node + pnpm；首次会下载 Electron 运行时
-cd ui && pnpm install
-
-# 安装（产物缺失或过期时先构建：无壳后端 + 前端 + electron-builder --dir）
-cd .. && sudo packaging/install.sh --electron
-```
-
-Electron 版与 Tauri 版可**同时安装**，二进制名、桌面项、图标互不冲突。
-
-设置中的「登录自启动」属于当前用户，登录时仅驻留托盘；它与 systemd 的
-`clevod` 开机启动独立。路径迁移和壳切换见 [autostart.md](autostart.md)。
-
-> **重复安装是安全的**：安装器会比较 `ui/release/linux-unpacked` 与前端源码
-> （`ui/src`、`ui/electron`、`index.html`、`package.json`）及无壳后端的时间，
-> 只在过期时重建；否则打印 `reusing the existing Electron build`。
->
-> **应用正在运行时也能装**：安装器会先关掉它（否则 `cp` 覆盖正在执行的二进制
-> 会报 `文本文件 busy`），装完重开即可。Tauri 与 Electron 的匹配模式是分开的，
-> 装其中一个不会波及另一个。
-
-### 分辨率的处理方式
+### 窗口与缩放
 
 界面按 **1600×900** 设计：所有尺寸（卡片、内边距、字体）都以这个逻辑视口为
 基准，再整体等比缩放填满实际窗口，因此**任何窗口尺寸都不会出现滚动条**。
@@ -472,26 +433,24 @@ Electron 版与 Tauri 版可**同时安装**，二进制名、桌面项、图标
 > 注意：系统缩放（如 `Xft.dpi=129`）会让 1600×900 的窗口只有约 1185×666 的
 > 逻辑像素。这是预期行为——界面会按比例缩小以完整显示，不需要额外设置。
 
-> 托盘图标需要 `libappindicator3` / `libayatana-appindicator3`；各发行版包名见
+> 托盘图标需要桌面环境的 StatusNotifier 宿主；各发行版依赖见
 > [`support-matrix.md`](support-matrix.md) §3.3。
 
 ---
 
 ## 5. 发行版包
 
-三种格式（deb / rpm / AppImage）可用一个脚本构建，产物在 `dist/`：
+两种格式（deb / rpm）可用一个脚本构建，产物在 `dist/`：
 
 ```bash
 packaging/build-packages.sh            # 全部
 packaging/build-packages.sh deb rpm    # 只构建指定格式
 ```
 
-依赖：deb 需 `dpkg`（`dpkg-deb`），rpm 需 `rpm-tools`（`rpmbuild`），
-AppImage 需 `appimagetool`（放到 `packaging/appimage/`，或已在 PATH 中）；
-构建用户态二进制需要 `cargo`，构建 UI 需要 `pnpm` + webkit 栈。
+依赖：deb 需 `dpkg`（`dpkg-deb`），rpm 需 `rpm-tools`（`rpmbuild`）；
+构建用户态二进制需要 `cargo`。桌面 UI 不包含在包内，从源码运行。
 
-推送 `v*` 形式的 tag 时，`.github/workflows/release.yml` 会在 CI 中构建三种包
-并自动发布到 GitHub Release；也可在 Actions 里手动触发。
+发行包需在本地构建。
 
 ### 5.1 deb（Debian / Ubuntu）
 
@@ -500,13 +459,10 @@ AppImage 需 `appimagetool`（放到 `packaging/appimage/`，或已在 PATH 中�
 ```
 clevo-cc-linux_<ver>_amd64.deb        守护进程 + CLI + D-Bus/polkit/systemd/udev/man
 clevo-cc-linux-dkms_<ver>_amd64.deb   内核驱动源码，装时由 DKMS 编译
-clevo-cc-linux-ui_<ver>_amd64.deb     UI（仅在已构建时产出）
 ```
 
 ```bash
 sudo apt install ./clevo-cc-linux_*.deb ./clevo-cc-linux-dkms_*.deb
-# 或一次装齐（ui 可选，主包依赖 dkms，会自动带上）：
-sudo apt install ./clevo-cc-linux_*.deb ./clevo-cc-linux-ui_*.deb
 ```
 
 `packaging/debian/` 另有一份标准的 `debhelper` 打包源，供在真正的 Debian
@@ -514,28 +470,19 @@ sudo apt install ./clevo-cc-linux_*.deb ./clevo-cc-linux-ui_*.deb
 
 ### 5.2 rpm（Fedora / openSUSE）
 
-单个 RPM 含驱动源码、`clevod`、CLI 与 UI；`%post` 调 DKMS 为本机内核编译驱动：
+单个 RPM 含驱动源码、`clevod` 与 CLI；`%post` 调 DKMS 为本机内核编译驱动：
 
 ```bash
 sudo dnf install ./clevo-cc-linux-*.rpm
 ```
 
-### 5.3 AppImage（仅 UI）
-
-AppImage 是自包含、免安装格式，**无法**装内核模块、systemd 服务或 polkit
-策略，因此**只打包 UI**。运行前系统里需已有 `clevod` 后端：
-
-```bash
-./clevo-cc-ui-<ver>-x86_64.AppImage
-```
-
-### 5.4 Arch / CachyOS（PKGBUILD）
+### 5.3 Arch / CachyOS（PKGBUILD）
 
 ```bash
 cd packaging/arch && makepkg -si
 ```
 
-### 5.5 其他发行版
+### 5.4 其他发行版
 
 直接用 `packaging/install.sh`（发行版无关）；只需保证 `dkms`、目标内核的
 headers、`dbus`、`polkit` 存在。
@@ -620,27 +567,25 @@ sudo packaging/uninstall.sh --purge
 测试分三层：**完全离线** → **mock daemon 端到端** → **真机**。前两层
 不需要任何硬件，第三层按风险从只读排到写入。
 
-### 10.1 离线（CI 等价）
+### 10.1 离线（本地）
 
 ```bash
 scripts/run-tests.sh              # 全部
 scripts/run-tests.sh --rust       # 只跑 Rust
-scripts/run-tests.sh --ui         # 只跑 UI（类型检查 + 前端 + 后端）
+scripts/run-tests.sh --ui         # 只跑 Qt UI（编译 + 逻辑测试）
 scripts/run-tests.sh --kernel     # 只编译内核模块
 ```
 
 它会依次跑 `cargo fmt --check`、`clippy -D warnings`、workspace 测试
-（含 `dbus-run-session` 的 D-Bus 集成测试）、前端类型检查与 vitest、
-UI 后端测试、内核模块编译。与 `.github/workflows/ci.yml` 一致，所以
-本地通过即 CI 通过。
+（含 `dbus-run-session` 的 D-Bus 集成测试）、Qt UI 编译与单元测试、
+内核模块编译。
 
 单跑某一层：
 
 ```bash
 dbus-run-session -- cargo test --workspace        # Rust，含 D-Bus（推荐）
 cargo test --workspace                            # 无 session bus 时 D-Bus 测试自动跳过
-cd ui && pnpm test && pnpm typecheck
-cd ui/src-tauri && cargo test
+python3 -m unittest discover -s ui-pyside/tests -v
 make -C kernel/clevo-cc                            # 需内核 headers
 ```
 
@@ -650,7 +595,6 @@ make -C kernel/clevo-cc                            # 需内核 headers
 ```bash
 scripts/tests-install-restart.sh        # 覆盖安装时必须重启运行中的 clevod
 scripts/tests-install-driver-reload.sh  # srcversion 不匹配时重载旧模块
-scripts/tests-install-ui-replace.sh     # 覆盖前停掉运行中的 UI；陈旧构建要重建
 ```
 
 > Rust 与 UI 测试全部基于手写 fixture，**不会碰硬件**。`dbus-run-session`

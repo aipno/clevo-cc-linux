@@ -3,9 +3,10 @@
 #
 # clevo-cc-linux uninstaller. Reverses packaging/install.sh.
 #
-# Removes the DKMS module, daemon, UI, systemd unit, D-Bus policy, PolicyKit
-# action and udev rule. The clevod config (/etc/clevo-cc) and the clevo-cc group
-# are kept unless --purge is passed, because they may hold user choices.
+# Removes the DKMS module, daemon, systemd unit, D-Bus policy, PolicyKit action
+# and udev rule, plus files left by the retired Tauri/Electron UI. The clevod
+# config (/etc/clevo-cc) and the clevo-cc group are kept unless --purge is
+# passed, because they may hold user choices.
 #
 # Usage:
 #   sudo packaging/uninstall.sh [options]
@@ -87,7 +88,7 @@ fi
 run rm -f "${DESTDIR}${PREFIX}/bin/clevod" "${DESTDIR}${PREFIX}/bin/clevo-cc" \
     "${DESTDIR}${PREFIX}/bin/clevo-cc-ui" "${DESTDIR}${PREFIX}/bin/clevo-cc-ui-electron"
 
-# --- Electron app tree -------------------------------------------------------
+# --- legacy Tauri/Electron UI files ------------------------------------------
 run rm -rf "${DESTDIR}${PREFIX}/lib/clevo-cc-ui-electron"
 
 # --- man pages ---------------------------------------------------------------
