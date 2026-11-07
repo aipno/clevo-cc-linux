@@ -21,47 +21,6 @@ function rgbToHex(rgb) {
     return "#" + part(rgb[0]) + part(rgb[1]) + part(rgb[2]);
 }
 
-function rgbToHsv(rgb) {
-    if (!rgb || rgb.length < 3) return { h: 0, s: 0, v: 0 };
-    var r = rgb[0] / 255;
-    var g = rgb[1] / 255;
-    var b = rgb[2] / 255;
-    var high = Math.max(r, g, b);
-    var low = Math.min(r, g, b);
-    var delta = high - low;
-    var hue = 0;
-    if (delta !== 0) {
-        if (high === r) hue = ((g - b) / delta) % 6;
-        else if (high === g) hue = (b - r) / delta + 2;
-        else hue = (r - g) / delta + 4;
-        hue *= 60;
-        if (hue < 0) hue += 360;
-    }
-    return { h: hue, s: high === 0 ? 0 : delta / high, v: high };
-}
-
-function hsvToRgb(hsv) {
-    var hue = hsv.h;
-    var saturation = hsv.s;
-    var value = hsv.v;
-    var chroma = value * saturation;
-    var sector = (((hue % 360) + 360) % 360) / 60;
-    var x = chroma * (1 - Math.abs((sector % 2) - 1));
-    var rgb;
-    if (sector < 1) rgb = [chroma, x, 0];
-    else if (sector < 2) rgb = [x, chroma, 0];
-    else if (sector < 3) rgb = [0, chroma, x];
-    else if (sector < 4) rgb = [0, x, chroma];
-    else if (sector < 5) rgb = [x, 0, chroma];
-    else rgb = [chroma, 0, x];
-    var m = value - chroma;
-    return [
-        Math.round((rgb[0] + m) * 255),
-        Math.round((rgb[1] + m) * 255),
-        Math.round((rgb[2] + m) * 255)
-    ];
-}
-
 function samePoints(a, b) {
     if (!a || !b || a.length !== b.length) return false;
     for (var i = 0; i < a.length; i += 1) {
@@ -118,13 +77,4 @@ function tempRangeOf(series) {
 function formatInt(value) {
     var number = Math.round(Number(value) || 0);
     return String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-function keyboardColor(keys, row, col) {
-    if (!keys || !keys[row] || !keys[row][col]) return "#000000";
-    return rgbToHex(keys[row][col]);
-}
-
-function modeKey(prefix, name) {
-    return prefix + "." + (name || "unknown");
 }

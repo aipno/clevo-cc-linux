@@ -35,7 +35,6 @@ from PySide6.QtCore import (
     QThread,
     Signal,
     Slot,
-    Qt,
 )
 from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
 from PySide6.QtGui import QIcon
@@ -57,87 +56,6 @@ if set(STRINGS.get("en", {})) != set(STRINGS.get("zh", {})):
 
 FAN_MODE_NAMES = {0: "auto", 1: "max", 5: "maxq", 6: "custom", 8: "quiet"}
 PERF_MODE_NAMES = {0: "quiet", 1: "pwrsaving", 2: "performance", 3: "entertainment"}
-
-RESOLUTION_PRESETS = {
-    "16:9": [
-        (568, 320),
-        (854, 480),
-        (1024, 576),
-        (1280, 720),
-    ],
-    "16:10": [
-        (1024, 640),
-        (1280, 800),
-    ],
-}
-
-PALETTE = {
-    "primary": [79, 140, 255],
-    "secondary": [74, 222, 128],
-    "swatches": [
-        [239, 68, 68],
-        [249, 115, 22],
-        [234, 179, 8],
-        [34, 197, 94],
-        [59, 130, 246],
-        [168, 85, 247],
-        [236, 72, 153],
-    ],
-}
-
-DARK_THEME = {
-    "dark": True,
-    "background": "#0f1115",
-    "accent": "#4f8cff",
-    "secondary": "#4ade80",
-    "accentSoft": "#1e2c44",
-    "accentBorder": "#35578f",
-    "accentStrong": "#2a4a7a",
-    "textPrimary": "#f2f4f7",
-    "textSecondary": "#c9ced8",
-    "textFaint": "#868d99",
-    "border": "#2c313a",
-    "divider": "#2c313a",
-    "hover": "#1d222a",
-    "hoverSoft": "#181c23",
-    "selected": "#232a33",
-    "surface": "#171a21",
-    "modal": "#12151b",
-    "tooltip": "#22262e",
-    "danger": "#f87171",
-    "dangerSoft": "#3a1f22",
-    "success": "#4ade80",
-    "successSoft": "#1c3328",
-    "warning": "#fbbf24",
-    "warningSoft": "#3a2f1a",
-}
-
-LIGHT_THEME = {
-    "dark": False,
-    "background": "#f3f4f6",
-    "accent": "#2563eb",
-    "secondary": "#16a34a",
-    "accentSoft": "#dbeafe",
-    "accentBorder": "#93c5fd",
-    "accentStrong": "#bfdbfe",
-    "textPrimary": "#111827",
-    "textSecondary": "#4b5563",
-    "textFaint": "#9ca3af",
-    "border": "#d1d5db",
-    "divider": "#e5e7eb",
-    "hover": "#eef0f3",
-    "hoverSoft": "#f7f8fa",
-    "selected": "#e5e7eb",
-    "surface": "#ffffff",
-    "modal": "#ffffff",
-    "tooltip": "#ffffff",
-    "danger": "#dc2626",
-    "dangerSoft": "#fee2e2",
-    "success": "#16a34a",
-    "successSoft": "#dcfce7",
-    "warning": "#b45309",
-    "warningSoft": "#fef3c7",
-}
 
 PERF_MODES = (
     ("tray.quiet", "quiet", 0),
@@ -561,8 +479,6 @@ class DaemonWorker(QThread):
 
 class Backend(QObject):
     dataChanged = Signal()
-    appearanceChanged = Signal()
-    themeChanged = Signal()
     languageChanged = Signal()
     errorChanged = Signal()
     busyChanged = Signal()
@@ -588,9 +504,6 @@ class Backend(QObject):
         self._tray_menu: QMenu | None = None
         self._tray_available = False
         self._tray_signature: tuple[int, str] | None = None
-
-        self._appearance = self._load_appearance()
-        self._theme = self._compute_theme()
 
         self._autostart = False
         self._autostart_known = False
@@ -634,18 +547,6 @@ class Backend(QObject):
     @Property("QVariantMap", notify=dataChanged)
     def data(self) -> dict[str, Any]:
         return self._data
-
-    @Property("QVariantMap", notify=appearanceChanged)
-    def appearance(self) -> dict[str, Any]:
-        return self._appearance
-
-    @Property("QVariantMap", notify=themeChanged)
-    def theme(self) -> dict[str, Any]:
-        return self._theme
-
-    @Property("QVariantMap", constant=True)
-    def palette(self) -> dict[str, Any]:
-        return PALETTE
 
     @Property(str, notify=languageChanged)
     def language(self) -> str:
@@ -696,10 +597,6 @@ class Backend(QObject):
     @Property(bool, notify=autostartChanged)
     def autostartKnown(self) -> bool:
         return self._autostart_known
-
-    @Property(int, notify=themeChanged)
-    def designHeight(self) -> int:
-        return 1000 if self._appearance["aspect"] == "16:10" else 900
 
     # ------------------------------------------------------------------- helpers
 
@@ -755,80 +652,6 @@ class Backend(QObject):
             app.setWindowIcon(icon)
         if self._tray is not None:
             self._tray.setIcon(icon)
-
-    # ---------------------------------------------------------------- appearance
-
-    @staticmethod
-    def _default_size(aspect: str) -> tuple[int, int]:
-        presets = RESOLUTION_PRESETS.get(aspect, RESOLUTION_PRESETS["16:9"])
-        return presets[-1]
-
-    def _load_appearance(self) -> dict[str, Any]:
-        def value(key: str, default: Any) -> Any:
-            raw = self._settings.value(key, default)
-            return default if raw is None else raw
-
-        mode = str(value("mode", "dark"))
-        if mode not in ("dark", "light"):
-            mode = "dark"
-        aspect = str(value("aspect", "16:9"))
-        if aspect not in RESOLUTION_PRESETS:
-            aspect = "16:9"
-        width = int(value("displayWidth", self._default_size(aspect)[0]))
-        height = int(value("displayHeight", self._default_size(aspect)[1]))
-        if (width, height) not in RESOLUTION_PRESETS[aspect]:
-            width, height = self._default_size(aspect)
-
-        return {
-            "mode": mode,
-            "aspect": aspect,
-            "displayWidth": width,
-            "displayHeight": height,
-        }
-
-    def _store_appearance(self) -> None:
-        for key, value in self._appearance.items():
-            self._settings.setValue(key, value)
-
-    def _compute_theme(self) -> dict[str, Any]:
-        dark = self._appearance["mode"] == "dark"
-        theme = dict(DARK_THEME if dark else LIGHT_THEME)
-        theme["designHeight"] = self.designHeight
-        return theme
-
-    def _theme_dirty(self) -> None:
-        self._theme = self._compute_theme()
-        self.themeChanged.emit()
-
-    @Slot(str, "QVariant")
-    def setAppearance(self, key: str, value: Any) -> None:
-        if key != "mode" or value not in ("dark", "light"):
-            return
-        if self._appearance["mode"] == value:
-            return
-        self._appearance["mode"] = value
-        self._store_appearance()
-        self.appearanceChanged.emit()
-        self._theme_dirty()
-
-    @Slot(str, int, int)
-    def setDisplay(self, aspect: str, width: int, height: int) -> None:
-        if aspect not in RESOLUTION_PRESETS:
-            return
-        presets = RESOLUTION_PRESETS[aspect]
-        if (width, height) not in presets:
-            width, height = self._default_size(aspect)
-        self._appearance["aspect"] = aspect
-        self._appearance["displayWidth"] = width
-        self._appearance["displayHeight"] = height
-        self._store_appearance()
-        self.appearanceChanged.emit()
-        self._theme_dirty()
-        self.applyWindowSize()
-
-    @Slot()
-    def resetDisplay(self) -> None:
-        self.setDisplay("16:9", *self._default_size("16:9"))
 
     # -------------------------------------------------------------------- daemon
 
@@ -1085,26 +908,6 @@ class Backend(QObject):
     def _update_window_title(self) -> None:
         if self._window is not None:
             self._window.setTitle(self._localized("app.title"))
-
-    @Slot()
-    def applyWindowSize(self) -> None:
-        if self._window is None:
-            return
-        self._window.resize(self._appearance["displayWidth"], self._appearance["displayHeight"])
-
-    @Slot()
-    def minimizeWindow(self) -> None:
-        if self._window is not None:
-            self._window.showMinimized()
-
-    @Slot()
-    def toggleFullscreen(self) -> None:
-        if self._window is None:
-            return
-        if bool(self._window.windowStates() & Qt.WindowState.WindowFullScreen):
-            self._window.showNormal()
-        else:
-            self._window.showFullScreen()
 
     @Slot()
     def hideToTray(self) -> None:

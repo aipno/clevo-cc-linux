@@ -39,7 +39,8 @@ sudo packaging/install.sh --enable   # 顺带启用并启动 clevod
 | `/usr/bin/clevod` | 长期运行的硬件控制与状态缓存服务 |
 | `/usr/bin/clevo-cc` | CLI；推荐用 `--transport dbus` 访问已安装 daemon |
 | `/usr/share/dbus-1/system.d/org.clevo.CC.conf` | D-Bus 策略 |
-| `/usr/share/polkit-1/actions/org.clevo.CC.policy` | 写操作的 PolicyKit 授权 |
+| `/usr/share/polkit-1/actions/org.clevo.CC.policy` | 写操作的 PolicyKit 授权（默认需认证） |
+| `/usr/share/polkit-1/rules.d/49-clevo-cc.rules` | `clevo-cc-control` 组的免密码规则（仅本地活动会话、仅 5 个写动作） |
 | `/usr/lib/systemd/system/clevod.service` | systemd 单元（使用 `--driver`） |
 | `/usr/lib/udev/rules.d/99-clevo-cc.rules` | 免 root 访问 sysfs（可选） |
 | `/usr/share/man/man8/clevod.8`、`man1/clevo-cc.1` | 手册页 |
@@ -53,11 +54,15 @@ sudo packaging/install.sh --enable   # 顺带启用并启动 clevod
 --bin-dir DIR    使用 DIR 里预编译好的 clevod/clevo-cc，跳过 cargo 构建
 --no-driver      跳过驱动安装；已有驱动仍可使用，否则风扇控制依赖只读 acpi_call 回退
 --no-udev        不装 udev 规则、不建 clevo-cc 组
+--allow-user[=USER]
+                 把 USER（默认 sudo 调用者）加入 clevo-cc-control 组，
+                 启用 polkit 规则中的免密码硬件写入
 --enable         启动停止的服务并启用；已运行的 clevod 无论是否传此项都会重启
 --dry-run        只打印将要执行的操作
 ```
 
-> 桌面 UI 不归安装器管理：装好系统组件后从源码目录运行 `ui-pyside/run.sh`。
+> 源码安装器不安装桌面 UI：装好系统组件后从源码目录运行 `ui-pyside/run.sh`。
+> Arch 包 `clevo-cc-linux` 则包含 `clevo-cc-ui` 和桌面菜单项。
 
 > 构建使用**当前用户**的 Rust 工具链（遵循标准的 `CARGO_HOME` / `RUSTUP_HOME`），
 > 不假设任何特定账号。若当前用户没有 Rust，请先自行
@@ -139,7 +144,7 @@ sudo systemctl start clevod
 开启整块键盘、写入颜色，并通过 `121/24 = 0` 关闭固件的键盘灯睡眠定时器；这只影响
 当前运行状态，不写入 Windows 的 AppSettings 持久化页。daemon 和 UI 也只保留关闭、
 静态颜色、亮度和分区写入，不启动灯效动画或音频采集。升级时同时更新驱动和 daemon
-（UI 从源码运行，无需重装）：
+（源码安装的 UI 直接从源码运行，无需重装；Arch 包用户重装/升级包即可）：
 
 ```bash
 cd /path/to/clevo-cc30-linux-git
@@ -402,6 +407,53 @@ sudo usermod -aG clevo-cc "$USER"
 udev 规则会把 `fan_mode`/`perf_mode` 设为 `clevo-cc` 组可读写（`0660`），
 hwmon 节点设为组可读。**加入该组等同授予写入 EC 的能力，请视为特权。**
 
+### 3.1 免密码硬件写入（可选）
+
+默认每次写操作都会由 PolicyKit 请求认证（`auth_admin_keep`，短时间缓存）。
+如果这台机器只有你使用，可以把账号加入 `clevo-cc-control` 组，让 polkit
+规则在**本地活动会话**中直接放行以下 5 个动作：风扇模式、性能模式、风扇曲线、
+键盘灯、充电阈值。
+
+这个组与 udev 的 `clevo-cc` 组**分开**：加入 `clevo-cc-control` 只免除 D-Bus
+密码提示，不会获得 sysfs/hidraw 直写权限。
+
+源码安装器已经带有该规则；安装后执行：
+
+```bash
+sudo packaging/install.sh --allow-user --no-driver
+# 或者不重新安装，手动执行：
+# sudo install -Dm644 packaging/polkit/49-clevo-cc.rules \
+#   /usr/share/polkit-1/rules.d/49-clevo-cc.rules
+# sudo groupadd -r clevo-cc-control
+# sudo usermod -aG clevo-cc-control "$USER"
+```
+
+然后注销并重新登录（让组权限对所有会话生效）。规则内容见
+`packaging/polkit/49-clevo-cc.rules`，保护边界是：
+
+- 只匹配 `org.clevo.CC.set-*` 的 5 个写动作，不碰其他 polkit 动作；
+- 只允许 `subject.local == true && subject.active == true`，SSH、远程和
+  非活动会话仍会被拒绝；
+- 只允许 `clevo-cc-control` 组成员，其他用户仍走 `auth_admin_keep` 认证；
+- daemon 仍会校验写入值并通过自己的 PolicyKit 门；规则只省掉密码，不绕过校验。
+
+`clevo-cc` 组（udev sysfs）与 `clevo-cc-control` 组（免密码 D-Bus）互相独立，
+按需加入，**不要把不受信任的账号加进去**。撤销时把用户移出组或删除规则文件：
+
+```bash
+sudo gpasswd -d "$USER" clevo-cc-control
+sudo rm /usr/share/polkit-1/rules.d/49-clevo-cc.rules
+```
+
+验证规则已生效（应直接返回 0，不弹密码框）：
+
+```bash
+pkcheck --action-id org.clevo.CC.set-fan-mode --process $$
+```
+
+无桌面 / headless 环境没有认证代理，默认写入会超时；这类环境应使用 root
+或显式安装同样的放行规则。
+
 ---
 
 ## 4. 桌面 UI
@@ -417,21 +469,18 @@ sudo pacman -S --needed pyside6
 ./ui-pyside/run.sh --tray   # 只驻留托盘
 ```
 
+Arch 包 `clevo-cc-linux` 已包含同一份 UI：安装后运行 `clevo-cc-ui`，或从
+应用菜单打开「Clevo 控制中心」。
+
 页面与操作见 [desktop-ui.md](desktop-ui.md)。设置中的「登录自启动」属于当前
 用户，登录时仅驻留托盘；它与 systemd 的 `clevod` 开机启动独立，见
 [autostart.md](autostart.md)。
 
 ### 窗口与缩放
 
-界面按 **1600×900** 设计：所有尺寸（卡片、内边距、字体）都以这个逻辑视口为
-基准，再整体等比缩放填满实际窗口，因此**任何窗口尺寸都不会出现滚动条**。
-
-设置 → 显示 里的“分辨率”选择的是**窗口大小**，用于控制界面缩放的基准；
-缩放倍率取 `min(实际宽/1600, 实际高/900)`，所以非 16:9 的窗口会留黑边而不是
-裁切。默认窗口即 1600×900。
-
-> 注意：系统缩放（如 `Xft.dpi=129`）会让 1600×900 的窗口只有约 1185×666 的
-> 逻辑像素。这是预期行为——界面会按比例缩小以完整显示，不需要额外设置。
+界面使用 Qt 原生布局、系统标题栏和系统主题，不再按固定设计分辨率整体缩放。
+窗口可自由调整大小（最小 640×480），内容超出时由页面自己的滚动区域处理。
+主题和控件样式跟随桌面；设置里只有语言、登录自启动和退出。
 
 > 托盘图标需要桌面环境的 StatusNotifier 宿主；各发行版依赖见
 > [`support-matrix.md`](support-matrix.md) §3.3。
@@ -448,7 +497,8 @@ packaging/build-packages.sh deb rpm    # 只构建指定格式
 ```
 
 依赖：deb 需 `dpkg`（`dpkg-deb`），rpm 需 `rpm-tools`（`rpmbuild`）；
-构建用户态二进制需要 `cargo`。桌面 UI 不包含在包内，从源码运行。
+构建用户态二进制需要 `cargo`。Arch 包包含 Qt UI；deb/rpm 当前只含 daemon、
+CLI 和驱动，UI 从源码运行。
 
 发行包需在本地构建。
 
@@ -478,9 +528,24 @@ sudo dnf install ./clevo-cc-linux-*.rpm
 
 ### 5.3 Arch / CachyOS（PKGBUILD）
 
+从当前工作树构建本地包（包含 daemon、CLI、Qt UI 和 DKMS 驱动）：
+
 ```bash
-cd packaging/arch && makepkg -si
+packaging/arch/build-local-package.sh
+# 产物路径会打印出来，例如：
+# /tmp/clevo-cc-arch.XXXX/clevo-cc-linux-0.2.2-1-x86_64.pkg.tar.zst
 ```
+
+如果当前是源码安装，使用迁移脚本安全切换（先备份、卸载源码版、装包、启动
+并验证；失败时打印回滚命令）：
+
+```bash
+sudo packaging/arch/migrate-source-to-package.sh \
+  /tmp/clevo-cc-arch.XXXX/clevo-cc-linux-0.2.2-1-x86_64.pkg.tar.zst
+```
+
+之后从菜单或 `clevo-cc-ui` 启动 UI。PKGBUILD 关闭了 makepkg 的 LTO：内核
+模块和打包的静态 hidapi 不适合 makepkg 默认的 `-flto=auto`。
 
 ### 5.4 其他发行版
 
@@ -494,7 +559,7 @@ headers、`dbus`、`polkit` 存在。
 - **源码安装**：`git pull` 后重跑 `sudo packaging/install.sh`。脚本是幂等的；
   DKMS 会先 `remove` 旧版本再安装新版本。
 - **Arch**：更新 `pkgver`/`sha256sums` 后 `makepkg -si`；`post_upgrade` 会
-  重载 udev 与 systemd。
+  重载 udev 与 systemd。本地构建与源码安装迁移见 §5.3。
 - **版本号一致性**：DKMS 版本取自工作区 `Cargo.toml` 的 `version`，请统一
   维护。
 

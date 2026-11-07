@@ -17,7 +17,7 @@ Release:        1%{?dist}
 Summary:        Clevo control center (fan and performance mode)
 
 License:        MIT AND Apache-2.0 AND GPL-2.0-only
-URL:            https://github.com/BoringNeko/Clevo-cc30-linux
+URL:            https://github.com/aipno/clevo-cc-linux
 Source0:        %{name}-%{version}.tar.gz
 
 # Rust/cargo are expected to be present on the build host (rpmbuild cannot
@@ -44,6 +44,7 @@ install -Dm755 target/release/clevod   %{buildroot}%{_bindir}/clevod
 install -Dm755 target/release/clevo-cc %{buildroot}%{_bindir}/clevo-cc
 install -Dm644 packaging/dbus/org.clevo.CC.conf     %{buildroot}%{_sysconfdir}/dbus-1/system.d/org.clevo.CC.conf
 install -Dm644 packaging/polkit/org.clevo.CC.policy %{buildroot}%{_datadir}/polkit-1/actions/org.clevo.CC.policy
+install -Dm644 packaging/polkit/49-clevo-cc.rules   %{buildroot}%{_datadir}/polkit-1/rules.d/49-clevo-cc.rules
 install -Dm644 packaging/systemd/clevod.service     %{buildroot}/usr/lib/systemd/system/clevod.service
 install -Dm644 packaging/udev/99-clevo-cc.rules     %{buildroot}/usr/lib/udev/rules.d/99-clevo-cc.rules
 install -Dm644 packaging/man/clevod.8   %{buildroot}%{_mandir}/man8/clevod.8
@@ -60,6 +61,9 @@ rm -f %{buildroot}/usr/src/clevo-cc-%{version}/*.ko \
 sed -i 's/@VERSION@/%{version}/g' %{buildroot}/usr/src/clevo-cc-%{version}/dkms.conf
 
 %post
+# The udev and polkit rules use separate groups; membership remains opt-in.
+getent group clevo-cc >/dev/null 2>&1 || groupadd -r clevo-cc
+getent group clevo-cc-control >/dev/null 2>&1 || groupadd -r clevo-cc-control
 # Build and install the module for the running kernel, if DKMS is present.
 dkms add -m clevo-cc -v %{version} >/dev/null 2>&1 || :
 if [ -d "/lib/modules/$(uname -r)/build" ]; then
@@ -88,6 +92,7 @@ dkms install -m clevo-cc -v %{version} >/dev/null 2>&1 || :
 %{_bindir}/clevo-cc
 %config(noreplace) %{_sysconfdir}/dbus-1/system.d/org.clevo.CC.conf
 %{_datadir}/polkit-1/actions/org.clevo.CC.policy
+%{_datadir}/polkit-1/rules.d/49-clevo-cc.rules
 /usr/lib/systemd/system/clevod.service
 /usr/lib/udev/rules.d/99-clevo-cc.rules
 %{_mandir}/man8/clevod.8*

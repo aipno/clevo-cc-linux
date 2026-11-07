@@ -56,11 +56,9 @@ UI added.
   hardware acceptance testing. See [`docs/power.md`](docs/power.md).
 - **Desktop UI**: a PySide6 + QML app ([`ui-pyside/`](ui-pyside/README.md)); EC
   access goes only over D-Bus (desktop brightness/volume use host interfaces).
-  A flat, minimal dashboard, custom title bar, a system dashboard, fan, LED
+  Native Qt Quick controls with the system palette, a system dashboard, fan, LED
   keyboard and power pages, CPU/GPU hardware usage, memory and zram/swap, disk
-  mount usage, an editable fan curve, light/dark themes, a built-in colour
-  picker, and display settings (aspect ratio / resolution, remembered across
-  restarts).
+  mount usage, and an editable fan curve.
 - **System tray**: a native menu that switches the performance mode (`▶` marks
   the active one), opens the control center and quits; closing the window returns
   to the tray and keeps the process running.
@@ -72,6 +70,11 @@ UI added.
   failures and structured `--json` output. See [`docs/doctor.md`](docs/doctor.md).
 - **Safe by default**: writes are off by default; the `acpi_call` transport is
   read-only; unverified firmware constants are clearly marked.
+- **Optional passwordless writes**: members of the `clevo-cc-control` group can
+  perform the five hardware write actions without a prompt in a local active
+  session. The rule is limited by group, session and action; all other users
+  still go through PolicyKit. The group does not grant direct sysfs access.
+  See [`docs/install.md`](docs/install.md#31-免密码硬件写入可选).
 - **Offline-testable**: protocol fixtures, isolated sysfs trees and private
   D-Bus sessions cover reads, writes and rejection paths without hardware.
 
@@ -117,8 +120,10 @@ sudo packaging/uninstall.sh               # remove software; does not restore pr
 
 Preview first with `packaging/install.sh --dry-run`. Distribution packages (deb,
 rpm) are built with `packaging/build-packages.sh` (output in `dist/`); an
-Arch/CachyOS `PKGBUILD` is also provided. See
-[`docs/install.md`](docs/install.md) for the full guide (options, upgrade,
+Arch/CachyOS `PKGBUILD` is also provided. On Arch/CachyOS,
+`packaging/arch/build-local-package.sh` builds a local package with the Qt UI,
+and `packaging/arch/migrate-source-to-package.sh` migrates a source install.
+See [`docs/install.md`](docs/install.md) for the full guide (options, upgrade,
 unprivileged sysfs access, troubleshooting).
 
 ## Power Quick Check

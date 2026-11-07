@@ -55,6 +55,7 @@ deb_stage_main() {
     install -Dm755 "${REPO_ROOT}/target/release/clevo-cc" "$root/usr/bin/clevo-cc"
     install -Dm644 "${SCRIPT_DIR}/dbus/org.clevo.CC.conf"     "$root/usr/share/dbus-1/system.d/org.clevo.CC.conf"
     install -Dm644 "${SCRIPT_DIR}/polkit/org.clevo.CC.policy" "$root/usr/share/polkit-1/actions/org.clevo.CC.policy"
+    install -Dm644 "${SCRIPT_DIR}/polkit/49-clevo-cc.rules"   "$root/usr/share/polkit-1/rules.d/49-clevo-cc.rules"
     install -Dm644 "${SCRIPT_DIR}/systemd/clevod.service"     "$root/lib/systemd/system/clevod.service"
     install -Dm644 "${SCRIPT_DIR}/udev/99-clevo-cc.rules"     "$root/lib/udev/rules.d/99-clevo-cc.rules"
     install -Dm644 "${SCRIPT_DIR}/man/clevod.8"   "$root/usr/share/man/man8/clevod.8"
@@ -74,12 +75,12 @@ deb_control() {
 Package: ${name}
 Version: ${PKGVER}-1
 Architecture: ${ARCH_DEB}
-Maintainer: BoringNeko <noreply@github.com>
+Maintainer: aipno <aipno@iswxl.cn>
 Installed-Size: ${size}
 Depends: ${deps}
 Section: utils
 Priority: optional
-Homepage: https://github.com/BoringNeko/Clevo-cc30-linux
+Homepage: https://github.com/aipno/clevo-cc-linux
 Description: ${desc}
 EOF
 }
@@ -104,6 +105,8 @@ build_deb() {
 #!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then
+    getent group clevo-cc >/dev/null 2>&1 || groupadd -r clevo-cc
+    getent group clevo-cc-control >/dev/null 2>&1 || groupadd -r clevo-cc-control
     systemctl daemon-reload >/dev/null 2>&1 || true
     /usr/bin/udevadm control --reload-rules >/dev/null 2>&1 || true
     /usr/bin/udevadm trigger --subsystem-match=platform >/dev/null 2>&1 || true

@@ -42,10 +42,8 @@
   内核 `platform_profile` 与四种性能模式共用写入路径，桌面切换会同步到 daemon。
   使用和真机验收见 [`docs/power.md`](docs/power.md)。
 - **桌面 UI**：PySide6 + QML 实现（[`ui-pyside/`](ui-pyside/README.md)），EC 操作只经 D-Bus
-  通信（桌面亮度/音量走宿主接口）；简洁扁平界面、自绘标题栏、系统 / 风扇 / LED 键盘 /
-  电源与电池页面、CPU/GPU 硬件占用、内存与
-  zram/swap、硬盘挂载占用、可拖拽编辑的风扇曲线、深/浅色、取色器、
-  显示设置（比例/分辨率，重启记忆）。
+  通信（桌面亮度/音量走宿主接口）；使用 Qt 原生控件和系统主题，系统 / 风扇 / LED 键盘 /
+  电源与电池页面、CPU/GPU 硬件占用、内存与 zram/swap、硬盘挂载占用、可拖拽编辑的风扇曲线。
 - **系统托盘**：原生菜单直接切换性能模式（`▶` 标记当前模式）、打开控制中心、退出；
   关闭窗口即回到托盘，进程继续常驻。
 - **UI 登录自启动**：设置 / 应用程序中可开关，登录时仅驻留托盘；配置属于当前用户，
@@ -53,6 +51,10 @@
 - **只读诊断**：`clevo-cc --transport dbus doctor` 检查硬件、服务、权限和配置，
   连接失败也输出完整报告与修复建议；支持 `--json`。见 [`docs/doctor.md`](docs/doctor.md)。
 - **安全默认**：写入默认关闭；`acpi_call` 传输只读；未验证的固件常量明确标注。
+- **可选免密码写入**：`clevo-cc-control` 组成员在本地活动会话中可免密码执行
+  5 个硬件写动作；规则按组、会话和动作三重限制，其他用户仍走 PolicyKit。
+  该组不授予 sysfs 直写权限。见
+  [`docs/install.md`](docs/install.md#31-免密码硬件写入可选)。
 - **可离线测试**：无需硬件，协议 fixture、隔离 sysfs 和私有 D-Bus 覆盖读写与拒绝路径。
 
 > 风扇控制（转速、温度、曲线读写、风扇/性能模式）已在真机上逐项验证，
@@ -94,7 +96,9 @@ sudo packaging/uninstall.sh               # 卸载应用与系统集成；不恢
 
 先用 `packaging/install.sh --dry-run` 预览。发行版包（deb / rpm）
 用 `packaging/build-packages.sh` 构建（产物在 `dist/`）；另有
-`packaging/arch/PKGBUILD`（Arch/CachyOS）。
+`packaging/arch/PKGBUILD`（Arch/CachyOS）。Arch/CachyOS 可用
+`packaging/arch/build-local-package.sh` 构建含 Qt UI 的本地包，从源码安装迁移
+用 `packaging/arch/migrate-source-to-package.sh`。
 完整说明（选项、升级、免 root 访问、排障）见
 [`docs/install.md`](docs/install.md)。
 

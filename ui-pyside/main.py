@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """PySide6 + QML control center for the local org.clevo.CC daemon.
 
-Pages: overview, fans (mode + draggable curve + telemetry), RGB, power/battery,
-settings, plus tray, autostart and a custom title bar.
+Pages: overview, fans (mode + draggable curve), RGB, power/battery, settings,
+plus tray, autostart and a native window frame.
 
 The UI never touches the EC directly. Reads and writes go through the daemon,
 so PolicyKit and persistence still apply.
@@ -18,6 +18,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QTimer, QUrl
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication
 
 from backend import Backend
@@ -116,6 +117,10 @@ def main() -> int:
     if "--smoke-test" in sys.argv:
         return smoke_test()
 
+    # Fusion follows the system palette, so the app keeps the desktop look
+    # instead of shipping its own theme.
+    QQuickStyle.setStyle("Fusion")
+
     app = QApplication(sys.argv)
     app.setApplicationName("Clevo Control Center (Qt)")
     app.setOrganizationName("clevo-cc")
@@ -139,7 +144,6 @@ def main() -> int:
 
     root = engine.rootObjects()[0]
     backend.attachWindow(root)
-    backend.applyWindowSize()
     if not backend.startHidden:
         root.requestActivate()
 
@@ -179,7 +183,9 @@ def main() -> int:
         def capture() -> None:
             roots = engine.rootObjects()
             if roots:
-                roots[0].setProperty("screenshotTarget", screenshot_path)
+                image = roots[0].grabWindow()
+                if image.isNull() or not image.save(screenshot_path):
+                    print(f"could not save screenshot to {screenshot_path}", file=sys.stderr)
             QTimer.singleShot(800, app.quit)
 
         QTimer.singleShot(2500, capture)

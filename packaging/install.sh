@@ -5,7 +5,7 @@
 #
 # Installs, in order:
 #   1. the kernel driver via DKMS (unless --no-driver),
-#   2. the clevod daemon and the D-Bus policy + PolicyKit action,
+#   2. the clevod daemon and the D-Bus policy + PolicyKit action + rule,
 #   3. the systemd unit,
 #   4. the udev rule and the clevo-cc group (unless --no-udev).
 #
@@ -21,6 +21,9 @@
 #   --bin-dir DIR    install prebuilt clevod/clevo-cc from DIR instead of building
 #   --no-driver      skip the kernel driver
 #   --no-udev        skip the udev rule and group
+#   --allow-user[=USER]
+#                    add USER (default: the sudo caller) to clevo-cc-control
+#                    so the installed polkit rule allows passwordless writes
 #   --enable         enable + start clevod after installing
 #   --dry-run        print actions without changing anything
 #   -h, --help       this help
@@ -39,13 +42,17 @@ WITH_DRIVER=1
 WITH_UDEV=1
 ENABLE=0
 DRY_RUN=0
+ALLOW_USER=""
+ALLOW_USER_SET=0
 
 readonly DESTDIR="${DESTDIR:-}"
 readonly GROUP="clevo-cc"
+readonly POLKIT_GROUP="clevo-cc-control"
 readonly CONFIG_DIR="/etc/clevo-cc"
 readonly UNIT_DIR="${PREFIX}/lib/systemd/system"
 readonly DBUS_DIR="${PREFIX}/share/dbus-1/system.d"
 readonly POLKIT_DIR="${PREFIX}/share/polkit-1/actions"
+readonly POLKIT_RULES_DIR="${PREFIX}/share/polkit-1/rules.d"
 readonly UDEV_DIR="${PREFIX}/lib/udev/rules.d"
 readonly MAN_DIR="${PREFIX}/share/man"
 
@@ -122,7 +129,7 @@ write_file() {
     rm -f "$tmp"
 }
 
-usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # Reload the loaded clevo-cc module when it does not match the installed one.
 #
@@ -167,6 +174,8 @@ while (( $# )); do
         --bin-dir)    BIN_DIR="$2"; shift 2 ;;
         --no-driver)  WITH_DRIVER=0; shift ;;
         --no-udev)    WITH_UDEV=0; shift ;;
+        --allow-user) ALLOW_USER_SET=1; shift ;;
+        --allow-user=*) ALLOW_USER="${1#*=}"; ALLOW_USER_SET=1; shift ;;
         --enable)     ENABLE=1; shift ;;
         --dry-run)    DRY_RUN=1; shift ;;
         -h|--help)    usage; exit 0 ;;
@@ -175,6 +184,20 @@ while (( $# )); do
 done
 
 [[ $EUID -eq 0 || $DRY_RUN -eq 1 ]] || die "must run as root (or use --dry-run)"
+
+# The flag without a value means "the account that invoked sudo / pkexec".
+if (( ALLOW_USER_SET )); then
+    if [[ -z "$ALLOW_USER" ]]; then
+        if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
+            ALLOW_USER="$SUDO_USER"
+        elif [[ -n "${PKEXEC_UID:-}" ]]; then
+            ALLOW_USER="$(getent passwd "$PKEXEC_UID" | cut -d: -f1)"
+        fi
+    fi
+    [[ -n "$ALLOW_USER" ]] || die "--allow-user needs a name; use --allow-user=NAME"
+    getent passwd "$ALLOW_USER" >/dev/null || die "no such user: $ALLOW_USER"
+    [[ "$ALLOW_USER" != "root" ]] || die "--allow-user=root is pointless; root is always allowed"
+fi
 
 # Resolve the version from the workspace Cargo.toml when not given.
 if [[ -z "$VERSION" ]]; then
@@ -272,10 +295,26 @@ log "installing ${PREFIX}/bin/clevod and ${PREFIX}/bin/clevo-cc"
 run install -Dm755 "$daemon_bin" "${DESTDIR}${PREFIX}/bin/clevod"
 run install -Dm755 "$cli_bin" "${DESTDIR}${PREFIX}/bin/clevo-cc"
 
-# --- 3. D-Bus policy + PolicyKit action -------------------------------------
-log "installing D-Bus policy and PolicyKit actions"
+# --- 3. D-Bus policy + PolicyKit action + rule -------------------------------
+log "installing D-Bus policy and PolicyKit authorization"
 write_file "${DESTDIR}${DBUS_DIR}/org.clevo.CC.conf"   < "${SCRIPT_DIR}/dbus/org.clevo.CC.conf"
 write_file "${DESTDIR}${POLKIT_DIR}/org.clevo.CC.policy" < "${SCRIPT_DIR}/polkit/org.clevo.CC.policy"
+write_file "${DESTDIR}${POLKIT_RULES_DIR}/49-clevo-cc.rules" \
+    < "${SCRIPT_DIR}/polkit/49-clevo-cc.rules"
+
+if (( ALLOW_USER_SET )); then
+    log "allowing passwordless hardware writes for ${ALLOW_USER}"
+    if (( DRY_RUN )); then
+        printf '  [dry-run] groupadd -r %s (if missing)\n' "$POLKIT_GROUP"
+        printf '  [dry-run] usermod -aG %s %s\n' "$POLKIT_GROUP" "$ALLOW_USER"
+    else
+        command -v usermod >/dev/null 2>&1 || die "usermod not found (shadow-utils)"
+        getent group "$POLKIT_GROUP" >/dev/null || groupadd -r "$POLKIT_GROUP"
+        usermod -aG "$POLKIT_GROUP" "$ALLOW_USER"
+    fi
+    printf '  %s is in %s; log out and back in to refresh group access\n' \
+        "$ALLOW_USER" "$POLKIT_GROUP"
+fi
 
 # --- 4. config directory -----------------------------------------------------
 log "preparing ${CONFIG_DIR}"
@@ -377,5 +416,6 @@ Next steps:
   - check:                systemctl status clevod
   - CLI through the bus:  clevo-cc --transport dbus fan status
   - graphical UI:         run ui-pyside/run.sh (needs PySide6)
+  - passwordless writes:  sudo packaging/install.sh --allow-user (docs/install.md §3.1)
   - uninstall everything: sudo packaging/uninstall.sh
 EOF

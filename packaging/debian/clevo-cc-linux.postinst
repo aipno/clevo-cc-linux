@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+set -e
+
+if [ "$1" = "configure" ]; then
+    # The udev rule and the optional passwordless polkit rule use separate
+    # groups: joining clevo-cc-control does not grant sysfs access.
+    getent group clevo-cc >/dev/null 2>&1 || groupadd -r clevo-cc
+    getent group clevo-cc-control >/dev/null 2>&1 || groupadd -r clevo-cc-control
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=platform >/dev/null 2>&1 || true
+fi
+
+exit 0

@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Passwordless hardware writes for members of the "clevo-cc-control" group.
+//
+// This group is deliberately separate from the udev "clevo-cc" group: joining
+// it only removes the D-Bus password prompt and does not grant direct sysfs or
+// hidraw access. The daemon still validates every value.
+//
+// Protection:
+//   - only local, active sessions (no SSH, remote or inactive sessions)
+//   - only the five org.clevo.CC write actions
+//   - only users explicitly added to "clevo-cc-control"; everyone else keeps
+//     the auth_admin_keep prompt from org.clevo.CC.policy
+//   - the daemon still enforces its own PolicyKit gate and value checks
+//
+// Add a user with:
+//   sudo groupadd -r clevo-cc-control
+//   sudo usermod -aG clevo-cc-control <user>
+
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.clevo.CC.set-fan-mode" &&
+        action.id != "org.clevo.CC.set-perf-mode" &&
+        action.id != "org.clevo.CC.set-fan-curve" &&
+        action.id != "org.clevo.CC.set-keyboard" &&
+        action.id != "org.clevo.CC.set-charge-thresholds") {
+        return polkit.Result.NOT_HANDLED;
+    }
+
+    if (subject.active === true &&
+        subject.local === true &&
+        subject.isInGroup("clevo-cc-control")) {
+        return polkit.Result.YES;
+    }
+
+    return polkit.Result.NOT_HANDLED;
+});

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Clevo Control Center
+Name[zh_CN]=Clevo 控制中心
+Comment=Fan, power, battery and keyboard lighting control
+Comment[zh_CN]=风扇、电源、电池与键盘灯控制
+Exec=clevo-cc-ui
+Icon=computer
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=clevo;fan;battery;rgb;control;
+StartupNotify=true

@@ -32,10 +32,12 @@ DRY_RUN=0
 
 readonly DESTDIR="${DESTDIR:-}"
 readonly GROUP="clevo-cc"
+readonly POLKIT_GROUP="clevo-cc-control"
 readonly CONFIG_DIR="/etc/clevo-cc"
 readonly UNIT_DIR="${PREFIX}/lib/systemd/system"
 readonly DBUS_DIR="${PREFIX}/share/dbus-1/system.d"
 readonly POLKIT_DIR="${PREFIX}/share/polkit-1/actions"
+readonly POLKIT_RULES_DIR="${PREFIX}/share/polkit-1/rules.d"
 readonly UDEV_DIR="${PREFIX}/lib/udev/rules.d"
 readonly MAN_DIR="${PREFIX}/share/man"
 readonly APPS_DIR="${PREFIX}/share/applications"
@@ -113,6 +115,7 @@ fi
 # --- bus + polkit ------------------------------------------------------------
 run rm -f "${DESTDIR}${DBUS_DIR}/org.clevo.CC.conf"
 run rm -f "${DESTDIR}${POLKIT_DIR}/org.clevo.CC.policy"
+run rm -f "${DESTDIR}${POLKIT_RULES_DIR}/49-clevo-cc.rules"
 
 # --- udev rule ---------------------------------------------------------------
 run rm -f "${DESTDIR}${UDEV_DIR}/99-clevo-cc.rules"
@@ -139,11 +142,14 @@ if (( PURGE )); then
     run rm -rf "${DESTDIR}${CONFIG_DIR}"
     if (( DRY_RUN )); then
         printf '  [dry-run] groupdel %s\n' "$GROUP"
+        printf '  [dry-run] groupdel %s\n' "$POLKIT_GROUP"
     else
         groupdel "$GROUP" 2>/dev/null || true
+        groupdel "$POLKIT_GROUP" 2>/dev/null || true
     fi
 else
-    printf '  kept %s (use --purge to remove) and the %s group\n' "$CONFIG_DIR" "$GROUP"
+    printf '  kept %s (use --purge to remove) and the %s / %s groups\n' \
+        "$CONFIG_DIR" "$GROUP" "$POLKIT_GROUP"
 fi
 
 echo

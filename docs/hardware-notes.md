@@ -930,6 +930,12 @@ The caller is resolved to a login session via logind (`GetSessionByPID`, with a
 session. Whether a second write is reused without a prompt depends on the
 desktop's agent; KDE and GNOME are the supported targets.
 
+For trusted single-user machines, `packaging/polkit/49-clevo-cc.rules` lets
+members of the `clevo-cc-control` group perform the five write actions without a
+prompt in a local active session. The group is separate from the udev `clevo-cc`
+group and does not grant sysfs access. The default `auth_admin_keep` remains in
+effect for everyone else. See [`install.md` §3.1](install.md#31-免密码硬件写入可选).
+
 ### 14.5 Bus policy
 
 The D-Bus policy must **allow** unprivileged callers to send the write methods

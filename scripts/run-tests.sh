@@ -103,6 +103,9 @@ fi
 step "Packaging: install.sh activation logic"
 try scripts/tests-install-restart.sh
 
+step "Packaging: passwordless polkit rule"
+try bash scripts/tests-polkit-rule.sh
+
 # An upgrade that leaves the old kernel module loaded keeps the old sysfs shape
 # (fan_curve stays read-only). The installer must reload a stale module.
 step "Packaging: install.sh driver-reload logic"

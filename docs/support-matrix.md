@@ -129,7 +129,7 @@ UI 从源码目录运行：`ui-pyside/run.sh`。需要 PySide6 和 Qt Quick：
 |---|---|---|
 | KDE Plasma | `polkit-kde-agent` | 支持 |
 | GNOME | `polkit-gnome` 或桌面内建 | 支持 |
-| 无桌面 / headless | —— | 用 root 运行，或安装放行规则 |
+| 无桌面 / headless | —— | 用 root 运行，或安装 `clevo-cc-control` 组放行规则 |
 | 其他桌面 | —— | 不在支持范围 |
 
 > 代理属于桌面环境，不在项目打包范围内。`clevod` 只调用标准 PolicyKit，

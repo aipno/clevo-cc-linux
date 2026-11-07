@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from backend import DARK_THEME, LIGHT_THEME, _parse_curve, _parse_keyboard  # noqa: E402
+from backend import _parse_curve, _parse_keyboard  # noqa: E402
 
 
 class ParseCurveTests(unittest.TestCase):
@@ -53,11 +53,6 @@ class ParseKeyboardTests(unittest.TestCase):
         self.assertFalse(state["available"])
         self.assertFalse(state["writable"])
         self.assertEqual(state["backend"], "none")
-
-
-class ThemeTests(unittest.TestCase):
-    def test_light_and_dark_expose_the_same_tokens(self) -> None:
-        self.assertEqual(set(DARK_THEME), set(LIGHT_THEME))
 
 
 if __name__ == "__main__":

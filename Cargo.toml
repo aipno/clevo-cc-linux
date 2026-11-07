@@ -7,7 +7,7 @@ version = "0.2.2"
 edition = "2021"
 rust-version = "1.75"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/BoringNeko/Clevo-cc30-linux"
+repository = "https://github.com/aipno/clevo-cc-linux"
 
 [workspace.dependencies]
 clevo-proto = { path = "crates/clevo-proto" }

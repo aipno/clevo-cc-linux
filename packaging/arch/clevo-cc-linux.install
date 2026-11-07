@@ -3,9 +3,11 @@
 
 post_install() {
     getent group clevo-cc >/dev/null || groupadd -r clevo-cc
+    getent group clevo-cc-control >/dev/null || groupadd -r clevo-cc-control
     udevadm control --reload-rules 2>/dev/null || true
     udevadm trigger --subsystem-match=platform 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
+    update-desktop-database -q /usr/share/applications 2>/dev/null || true
     cat <<MSG
 clevo-cc-linux installed.
 
@@ -13,8 +15,16 @@ The kernel driver is built by DKMS for every installed kernel. To activate:
   sudo modprobe clevo-cc          # or reboot
   sudo systemctl enable --now clevod
 
-Optionally add your user to the clevo-cc group for direct sysfs access:
+The Qt UI is installed as:
+  clevo-cc-ui                     # or launch "Clevo Control Center" from the menu
+
+Optional passwordless hardware writes (D-Bus only, local active sessions):
+  sudo usermod -aG clevo-cc-control \$USER
+  # then log out and back in
+
+Optional direct sysfs access (privileged, bypasses the daemon):
   sudo usermod -aG clevo-cc \$USER
+  # then log out and back in
 MSG
 }
 
@@ -30,5 +40,6 @@ post_remove() {
     modprobe -r clevo-cc 2>/dev/null || true
     udevadm control --reload-rules 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
-    echo "clevo-cc-linux removed. /etc/clevo-cc and the clevo-cc group were kept."
+    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+    echo "clevo-cc-linux removed. /etc/clevo-cc and the clevo-cc / clevo-cc-control groups were kept."
 }

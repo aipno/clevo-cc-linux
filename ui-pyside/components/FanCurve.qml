@@ -1,19 +1,15 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
-import "../components"
 import "../utils.js" as Utils
 
-GlassCard {
+Item {
     id: root
-    title: backend.strings["curve.title"]
-    icon: "∿"
-    hint: root.dirty ? backend.strings["curve.notApplied"] : ""
 
-    property var curve: backend.data.curve
-    property var factoryCurve: backend.data.factoryCurve
+    readonly property var s: backend.strings
+    readonly property var curve: backend.data.curve
+    readonly property var factoryCurve: backend.data.factoryCurve
     readonly property bool writable: backend.data.curveWritable
-    readonly property var curveStrings: backend.strings
-    readonly property var curveTh: backend.theme
     readonly property var cpuTemp: backend.data.cpuTemp
     readonly property var gpuTemp: backend.data.gpuTemp
 
@@ -164,38 +160,51 @@ GlassCard {
 
     function restoreDefault() {
         if (!root.factoryCurve || !root.factoryCurve.cpu) {
-            root.errorText = root.curveStrings["curve.factoryUnknown"];
+            root.errorText = root.s["curve.factoryUnknown"];
             root.noticeText = "";
             return;
         }
         root.draftCpu = Utils.copyPoints(root.factoryCurve.cpu);
         root.draftGpu1 = Utils.copyPoints(root.factoryCurve.gpu1);
         root.errorText = "";
-        root.noticeText = root.curveStrings["curve.loadedFactory"];
+        root.noticeText = root.s["curve.loadedFactory"];
     }
+
+    SystemPalette {
+        id: sys
+        onPaletteChanged: canvas.requestPaint()
+    }
+
+    readonly property color cpuColor: sys.highlight
+    readonly property color gpuColor: Qt.hsva((sys.highlight.hsvHue + 0.45) % 1, 0.7,
+                                              Math.max(0.75, sys.highlight.hsvValue))
+    readonly property color faintColor: sys.placeholderText
+    readonly property color chartBackground: sys.base
+    readonly property color chartBorder: sys.mid
+    readonly property color gridColor: sys.mid
+    readonly property color handleBorder: sys.highlightedText
 
     Connections {
         target: backend
+
         function onOperationFinished(action, ok, detail) {
             if (action !== "curve") return;
             root.pending = false;
             if (ok) {
                 root.adoptedCpu = Utils.copyPoints(root.draftCpu);
                 root.adoptedGpu1 = Utils.copyPoints(root.draftGpu1);
-                if (root.pendingChannels === "cpu") root.noticeText = root.curveStrings["curve.savedCpu"];
-                else if (root.pendingChannels === "gpu") root.noticeText = root.curveStrings["curve.savedGpu"];
-                else root.noticeText = root.curveStrings["curve.savedBoth"];
+                if (root.pendingChannels === "cpu") root.noticeText = root.s["curve.savedCpu"];
+                else if (root.pendingChannels === "gpu") root.noticeText = root.s["curve.savedGpu"];
+                else root.noticeText = root.s["curve.savedBoth"];
                 root.errorText = "";
             } else {
                 root.errorText = backend.error;
             }
         }
-        function onThemeChanged() { canvas.requestPaint() }
     }
 
     ColumnLayout {
-        Layout.fillWidth: true
-        Layout.fillHeight: true
+        anchors.fill: parent
         spacing: 8
 
         RowLayout {
@@ -205,30 +214,21 @@ GlassCard {
             ColumnLayout {
                 spacing: 2
 
-                Text {
-                    text: root.curveStrings["curve.cpuFan"]
-                    color: root.curveTh.textFaint
-                    font.pixelSize: 10
-                    font.letterSpacing: 1.2
-                    font.capitalization: Font.AllUppercase
-                }
+                Label { text: root.s["curve.cpuFan"]; opacity: 0.7 }
 
                 RowLayout {
                     spacing: 8
 
-                    Text {
+                    Label {
                         text: root.readoutTemp(0) === null || root.readoutTemp(0) === undefined
                               ? "—" : root.readoutTemp(0) + "°C"
-                        color: root.curveTh.textPrimary
-                        font.pixelSize: 21
-                        font.weight: Font.DemiBold
+                        font.bold: true
                     }
 
-                    Text {
+                    Label {
                         text: root.readoutDuty(0) < 0 ? "—" : root.readoutDuty(0) + "%"
-                        color: root.curveTh.accent
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
+                        color: root.cpuColor
+                        font.bold: true
                     }
                 }
             }
@@ -236,30 +236,21 @@ GlassCard {
             ColumnLayout {
                 spacing: 2
 
-                Text {
-                    text: root.curveStrings["curve.gpuFan"]
-                    color: root.curveTh.textFaint
-                    font.pixelSize: 10
-                    font.letterSpacing: 1.2
-                    font.capitalization: Font.AllUppercase
-                }
+                Label { text: root.s["curve.gpuFan"]; opacity: 0.7 }
 
                 RowLayout {
                     spacing: 8
 
-                    Text {
+                    Label {
                         text: root.readoutTemp(1) === null || root.readoutTemp(1) === undefined
                               ? "—" : root.readoutTemp(1) + "°C"
-                        color: root.curveTh.textPrimary
-                        font.pixelSize: 21
-                        font.weight: Font.DemiBold
+                        font.bold: true
                     }
 
-                    Text {
+                    Label {
                         text: root.readoutDuty(1) < 0 ? "—" : root.readoutDuty(1) + "%"
-                        color: root.curveTh.secondary
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
+                        color: root.gpuColor
+                        font.bold: true
                     }
                 }
             }
@@ -279,7 +270,7 @@ GlassCard {
                 Repeater {
                     model: [100, 75, 50, 25, 0]
 
-                    delegate: Text {
+                    delegate: Label {
                         x: 0
                         y: {
                             var pad = 0.04 * Math.min(chartBox.width, chartBox.height);
@@ -287,8 +278,8 @@ GlassCard {
                         }
                         width: 32
                         text: modelData + "%"
-                        color: root.curveTh.textFaint
-                        font.pixelSize: 9
+                        color: root.faintColor
+                        font.pointSize: Qt.application.font.pointSize - 1
                         horizontalAlignment: Text.AlignRight
                     }
                 }
@@ -299,10 +290,9 @@ GlassCard {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 150
-                radius: 6
-                color: root.curveTh.hoverSoft
+                color: root.chartBackground
                 border.width: 1
-                border.color: root.curveTh.border
+                border.color: root.chartBorder
 
                 Canvas {
                     id: canvas
@@ -347,7 +337,7 @@ GlassCard {
 
                         ctx.setLineDash([2, 3]);
                         ctx.lineWidth = 1;
-                        ctx.strokeStyle = root.curveTh.border;
+                        ctx.strokeStyle = root.gridColor;
                         [25, 50, 75].forEach(function(duty) {
                             ctx.beginPath();
                             ctx.moveTo(pad, py(duty));
@@ -356,8 +346,8 @@ GlassCard {
                         });
                         ctx.setLineDash([]);
 
-                        drawLine(root.draftCpu, root.curveTh.accent, root.dragChannel === 0);
-                        drawLine(root.draftGpu1, root.curveTh.secondary, root.dragChannel === 1);
+                        drawLine(root.draftCpu, root.cpuColor, root.dragChannel === 0);
+                        drawLine(root.draftGpu1, root.gpuColor, root.dragChannel === 1);
 
                         function drawHandles(points, color, channel) {
                             if (!points) return;
@@ -369,13 +359,13 @@ GlassCard {
                                 ctx.fillStyle = color;
                                 ctx.fillRect(hx, hy, size, size);
                                 ctx.lineWidth = 2;
-                                ctx.strokeStyle = "#E6FFFFFF";
+                                ctx.strokeStyle = root.handleBorder;
                                 ctx.strokeRect(hx, hy, size, size);
                             }
                         }
 
-                        drawHandles(root.draftCpu, root.curveTh.accent, 0);
-                        drawHandles(root.draftGpu1, root.curveTh.secondary, 1);
+                        drawHandles(root.draftCpu, root.cpuColor, 0);
+                        drawHandles(root.draftGpu1, root.gpuColor, 1);
                     }
 
                     onWidthChanged: requestPaint()
@@ -426,7 +416,7 @@ GlassCard {
                 Repeater {
                     model: 5
 
-                    delegate: Text {
+                    delegate: Label {
                         x: {
                             var pad = 0.04 * Math.min(chartBox.width, chartBox.height);
                             var span = Math.max(1, root.range.hi - root.range.lo);
@@ -434,8 +424,8 @@ GlassCard {
                             return pad + (index / 4) * innerW - width / 2;
                         }
                         text: Math.round(root.range.lo + (index / 4) * (root.range.hi - root.range.lo)) + "°C"
-                        color: root.curveTh.textFaint
-                        font.pixelSize: 9
+                        color: root.faintColor
+                        font.pointSize: Qt.application.font.pointSize - 1
                     }
                 }
             }
@@ -443,64 +433,53 @@ GlassCard {
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 4
-            visible: root.curve !== null && root.curve !== undefined
+            spacing: 8
 
-            ModeButton {
-                implicitWidth: 118
-                implicitHeight: 34
-                label: root.pending ? root.curveStrings["curve.saving"] : root.curveStrings["curve.save"]
-                selected: true
+            Button {
+                text: root.pending ? root.s["curve.saving"] : root.s["curve.save"]
                 enabled: root.dirty && !root.pending && root.writable
-                opacity: enabled ? 1 : 0.5
                 onClicked: root.apply()
             }
 
-            FlatButton {
-                label: root.curveStrings["curve.restoreSaved"]
+            Button {
+                text: root.s["curve.restoreSaved"]
                 enabled: root.dirty && !root.pending && root.writable
                 onClicked: root.restoreSaved()
             }
 
-            FlatButton {
-                label: root.curveStrings["curve.restoreDefault"]
+            Button {
+                text: root.s["curve.restoreDefault"]
                 enabled: !root.pending && root.writable
                 onClicked: root.restoreDefault()
             }
 
+            Label {
+                visible: root.dirty
+                text: root.s["curve.notApplied"]
+                opacity: 0.7
+            }
+
             Item { Layout.fillWidth: true }
 
-            Text {
-                text: root.curveStrings["curve.dragHint"]
-                color: root.curveTh.textFaint
-                font.pixelSize: 10
+            Label {
+                text: root.s["curve.dragHint"]
+                opacity: 0.7
             }
         }
 
-        Text {
+        Label {
             Layout.fillWidth: true
             visible: root.errorText !== ""
-            text: root.errorText
-            color: root.curveTh.danger
-            font.pixelSize: 11
+            text: "⚠ " + root.errorText
             wrapMode: Text.WordWrap
         }
 
-        Text {
+        Label {
             Layout.fillWidth: true
             visible: root.noticeText !== ""
             text: root.noticeText
-            color: root.curveTh.success
-            font.pixelSize: 11
+            opacity: 0.7
             wrapMode: Text.WordWrap
-        }
-
-        Text {
-            Layout.fillWidth: true
-            visible: root.curve === null || root.curve === undefined
-            text: root.curveStrings["curve.unavailable"]
-            color: root.curveTh.textFaint
-            font.pixelSize: 12
         }
     }
 }

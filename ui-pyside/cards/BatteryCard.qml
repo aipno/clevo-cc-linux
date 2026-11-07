@@ -1,16 +1,13 @@
 import QtQuick
-import QtQuick.Layouts
 import QtQuick.Controls
-import "../components"
-import "../utils.js" as Utils
+import QtQuick.Layouts
 
-GlassCard {
+GroupBox {
     id: root
     objectName: "batteryCard"
 
     property var battery: ({})
-    readonly property var batteryStrings: backend.strings
-    readonly property var batteryTh: backend.theme
+    readonly property var s: backend.strings
     readonly property var thresholds: root.battery.thresholds || ({})
     readonly property var nativeControl: root.battery.charge_control || null
     readonly property bool supported: Boolean(root.battery.end_supported
@@ -27,8 +24,7 @@ GlassCard {
     property bool pending: false
     property string localError: ""
 
-    title: root.batteryStrings["battery.title"].replace("{name}", root.battery.name || "?")
-    icon: "▮"
+    title: root.s["battery.title"].replace("{name}", root.battery.name || "?")
 
     onBatteryChanged: {
         if (root.editing && !root.changed) root.editing = false;
@@ -43,8 +39,16 @@ GlassCard {
         root.endDraft = root.thresholds.end === null || root.thresholds.end === undefined
                         ? "" : String(root.thresholds.end);
         root.enabledDraft = root.thresholds.enabled !== false;
-        if (startField) startField.text = root.startDraft;
-        if (endField) endField.text = root.endDraft;
+        if (startBox) startBox.value = root.startValue();
+        if (endBox) endBox.value = root.endValue();
+        if (startSelect) {
+            startSelect.currentIndex = root.nativeControl
+                    ? (root.nativeControl.start_values || []).indexOf(root.startValue()) : -1;
+        }
+        if (endSelect) {
+            endSelect.currentIndex = root.nativeControl
+                    ? (root.nativeControl.end_values || []).indexOf(root.endValue()) : -1;
+        }
         if (enabledSwitch) enabledSwitch.checked = root.enabledDraft;
         root.localError = "";
     }
@@ -101,69 +105,53 @@ GlassCard {
 
     Connections {
         target: backend
+
         function onOperationFinished(action, ok, detail) {
             if (action !== "thresholds") return;
             root.pending = false;
-            if (ok) {
-                root.editing = false;
-            } else {
-                root.localError = backend.error;
-            }
+            if (ok) root.editing = false;
+            else root.localError = backend.error;
         }
     }
 
     ColumnLayout {
-        Layout.fillWidth: true
+        anchors.fill: parent
         spacing: 10
 
-        Text {
+        Label {
             Layout.fillWidth: true
             visible: !root.battery.present
-            text: root.batteryStrings["battery.absent"]
-            color: root.batteryTh.textSecondary
-            font.pixelSize: 12
+            text: root.s["battery.absent"]
         }
 
         RowLayout {
             Layout.fillWidth: true
             visible: root.battery.present
-            spacing: 12
 
-            Text {
+            Label {
                 text: root.battery.capacity === null || root.battery.capacity === undefined
-                      ? root.batteryStrings["battery.unknown"] : root.battery.capacity + "%"
-                color: root.batteryTh.textPrimary
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
+                      ? root.s["battery.unknown"] : root.battery.capacity + "%"
+                font.bold: true
             }
 
             Item { Layout.fillWidth: true }
 
-            Text {
+            Label {
                 text: {
                     var status = root.battery.status || "Unknown";
                     var key = "battery.status." + status;
-                    return root.batteryStrings[key] !== undefined ? root.batteryStrings[key] : status;
+                    return root.s[key] !== undefined ? root.s[key] : status;
                 }
-                color: root.batteryTh.textSecondary
-                font.pixelSize: 12
             }
         }
 
-        Rectangle {
+        ProgressBar {
             Layout.fillWidth: true
-            Layout.preferredHeight: 6
-            radius: 3
-            color: root.batteryTh.hover
             visible: root.battery.present
-
-            Rectangle {
-                width: root.battery.capacity === null || root.battery.capacity === undefined
-                       ? 0 : Math.min(100, Math.max(0, root.battery.capacity)) / 100 * parent.width
-                height: parent.height
-                radius: 3
-                color: root.batteryTh.success
-            }
+            from: 0
+            to: 100
+            value: root.battery.capacity === null || root.battery.capacity === undefined
+                   ? 0 : root.battery.capacity
         }
 
         RowLayout {
@@ -171,63 +159,50 @@ GlassCard {
             visible: root.battery.present
             spacing: 18
 
-            Text {
-                text: root.batteryStrings["battery.health"].replace(
+            Label {
+                text: root.s["battery.health"].replace(
                           "{value}", root.battery.health_percent === null || root.battery.health_percent === undefined
-                                     ? (root.battery.health === "Good" ? root.batteryStrings["battery.health.good"]
-                                                                       : (root.battery.health || root.batteryStrings["battery.unknown"]))
+                                     ? (root.battery.health === "Good" ? root.s["battery.health.good"]
+                                                                       : (root.battery.health || root.s["battery.unknown"]))
                                      : Number(root.battery.health_percent).toFixed(1) + "%")
-                color: root.batteryTh.textSecondary
-                font.pixelSize: 11
             }
 
-            Text {
-                text: root.batteryStrings["battery.cycles"].replace(
+            Label {
+                text: root.s["battery.cycles"].replace(
                           "{value}", root.battery.cycle_count === null || root.battery.cycle_count === undefined
-                                     ? root.batteryStrings["battery.unknown"] : root.battery.cycle_count)
-                color: root.batteryTh.textSecondary
-                font.pixelSize: 11
+                                     ? root.s["battery.unknown"] : root.battery.cycle_count)
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
+        Switch {
+            id: enabledSwitch
             visible: root.battery.present && root.nativeControl !== null
-            spacing: 10
-
-            ToggleSwitch {
-                id: enabledSwitch
-                checked: root.enabledDraft
-                enabled: root.supported && !root.pending
-                onToggled: {
-                    root.fieldChanged();
-                    root.enabledDraft = checked;
-                }
-            }
-
-            Text {
-                text: root.batteryStrings["battery.thresholdControl"]
-                color: root.batteryTh.textSecondary
-                font.pixelSize: 12
+            text: root.s["battery.thresholdControl"]
+            checked: root.enabledDraft
+            enabled: root.supported && !root.pending
+            onClicked: {
+                root.fieldChanged();
+                root.enabledDraft = checked;
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
             visible: root.battery.present
-            spacing: 10
 
-            SelectField {
+            ComboBox {
+                id: startSelect
                 visible: root.nativeControl !== null
-                fieldWidth: 160
+                Layout.preferredWidth: 140
                 enabled: root.supported && root.enabledDraft && !root.pending
-                options: root.nativeControl ? (root.nativeControl.start_values || []).map(function(value) { return value + "%"; }) : []
+                model: root.nativeControl
+                       ? (root.nativeControl.start_values || []).map(function(value) { return value + "%"; })
+                       : []
                 currentIndex: {
                     if (!root.nativeControl) return -1;
-                    var values = root.nativeControl.start_values || [];
-                    return values.indexOf(root.startValue());
+                    return (root.nativeControl.start_values || []).indexOf(root.startValue());
                 }
-                onSelected: function(index) {
+                onActivated: function(index) {
                     var values = root.nativeControl ? (root.nativeControl.start_values || []) : [];
                     if (index >= 0 && index < values.length) {
                         root.fieldChanged();
@@ -236,42 +211,34 @@ GlassCard {
                 }
             }
 
-            TextField {
-                id: startField
+            SpinBox {
+                id: startBox
                 visible: root.nativeControl === null && root.battery.start_supported
-                width: 140
-                height: 36
-                text: root.startDraft
+                Layout.preferredWidth: 140
+                from: 0
+                to: 99
+                value: root.startValue()
+                editable: true
                 enabled: root.supported && !root.pending
-                placeholderText: root.batteryStrings["battery.startCharge"]
-                placeholderTextColor: root.batteryTh.textFaint
-                color: root.batteryTh.textPrimary
-                font.pixelSize: 12
-                leftPadding: 10
-                validator: IntValidator { bottom: 0; top: 99 }
-                background: Rectangle {
-                    radius: 6
-                    color: root.batteryTh.hoverSoft
-                    border.width: 1
-                    border.color: root.batteryTh.border
-                }
-                onTextEdited: {
+                onValueModified: {
                     root.fieldChanged();
-                    root.startDraft = text;
+                    root.startDraft = String(value);
                 }
             }
 
-            SelectField {
+            ComboBox {
+                id: endSelect
                 visible: root.nativeControl !== null
-                fieldWidth: 160
+                Layout.preferredWidth: 140
                 enabled: root.supported && root.enabledDraft && !root.pending
-                options: root.nativeControl ? (root.nativeControl.end_values || []).map(function(value) { return value + "%"; }) : []
+                model: root.nativeControl
+                       ? (root.nativeControl.end_values || []).map(function(value) { return value + "%"; })
+                       : []
                 currentIndex: {
                     if (!root.nativeControl) return -1;
-                    var values = root.nativeControl.end_values || [];
-                    return values.indexOf(root.endValue());
+                    return (root.nativeControl.end_values || []).indexOf(root.endValue());
                 }
-                onSelected: function(index) {
+                onActivated: function(index) {
                     var values = root.nativeControl ? (root.nativeControl.end_values || []) : [];
                     if (index >= 0 && index < values.length) {
                         root.fieldChanged();
@@ -280,75 +247,58 @@ GlassCard {
                 }
             }
 
-            TextField {
-                id: endField
+            SpinBox {
+                id: endBox
                 visible: root.nativeControl === null && root.battery.end_supported
-                width: 140
-                height: 36
-                text: root.endDraft
+                Layout.preferredWidth: 140
+                from: 1
+                to: 100
+                value: root.endValue()
+                editable: true
                 enabled: root.supported && !root.pending
-                placeholderText: root.batteryStrings["battery.stopCharge"]
-                placeholderTextColor: root.batteryTh.textFaint
-                color: root.batteryTh.textPrimary
-                font.pixelSize: 12
-                leftPadding: 10
-                validator: IntValidator { bottom: 1; top: 100 }
-                background: Rectangle {
-                    radius: 6
-                    color: root.batteryTh.hoverSoft
-                    border.width: 1
-                    border.color: root.batteryTh.border
-                }
-                onTextEdited: {
+                onValueModified: {
                     root.fieldChanged();
-                    root.endDraft = text;
+                    root.endDraft = String(value);
                 }
             }
 
-            ModeButton {
-                implicitWidth: 84
-                implicitHeight: 36
-                label: root.pending ? root.batteryStrings["curve.saving"] : root.batteryStrings["battery.save"]
+            Button {
+                text: root.pending ? root.s["curve.saving"] : root.s["battery.save"]
                 enabled: root.supported && root.valid && root.allowed() && root.changed
                          && !root.pending && !backend.busy
                 onClicked: root.apply()
             }
+
+            Item { Layout.fillWidth: true }
         }
 
-        Text {
+        Label {
             Layout.fillWidth: true
             visible: root.battery.present && !root.supported
-            text: root.battery.end_supported ? root.batteryStrings["battery.unableToRead"]
-                                             : root.batteryStrings["battery.endUnsupported"]
-            color: root.batteryTh.textFaint
-            font.pixelSize: 11
+            text: root.battery.end_supported ? root.s["battery.unableToRead"]
+                                             : root.s["battery.endUnsupported"]
+            opacity: 0.7
             wrapMode: Text.WordWrap
         }
 
-        Text {
+        Label {
             Layout.fillWidth: true
             visible: root.battery.present && root.supported && !root.valid
-            text: root.batteryStrings["battery.invalidRange"]
-            color: root.batteryTh.warning
-            font.pixelSize: 11
+            text: root.s["battery.invalidRange"]
             wrapMode: Text.WordWrap
         }
 
-        Text {
+        Label {
             Layout.fillWidth: true
             visible: root.battery.errors && root.battery.errors.length > 0
-            text: root.batteryStrings["battery.errors"].replace("{errors}", (root.battery.errors || []).join("; "))
-            color: root.batteryTh.warning
-            font.pixelSize: 11
+            text: root.s["battery.errors"].replace("{errors}", (root.battery.errors || []).join("; "))
             wrapMode: Text.WordWrap
         }
 
-        Text {
+        Label {
             Layout.fillWidth: true
             visible: root.localError !== ""
-            text: root.localError
-            color: root.batteryTh.danger
-            font.pixelSize: 11
+            text: "⚠ " + root.localError
             wrapMode: Text.WordWrap
         }
     }

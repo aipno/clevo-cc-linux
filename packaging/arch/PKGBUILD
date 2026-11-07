@@ -1,25 +1,29 @@
-# Maintainer: clevo-cc-linux
-# Arch/CachyOS package for the Clevo control center: clevod, the CLI and the
-# kernel driver (DKMS). The Qt UI (ui-pyside) runs from source.
+# Maintainer: aipno <aipno@iswxl.cn>
+# Arch/CachyOS package for the Clevo control center: clevod, the CLI, the Qt UI
+# and the kernel driver (DKMS).
 #
-# Build locally with the sources checked out next to this file:
-#   cd packaging/arch && makepkg -si
-# (The PKGBUILD uses a local source directory; adapt `source` for a release
-#  tarball or a git URL when publishing.)
+# Build a local package from the working tree with:
+#   packaging/arch/build-local-package.sh
+# That script creates the source tarball expected by this PKGBUILD.
+#
+# For a release, replace `source` with the published tarball URL and set the
+# real sha256sum (the local build uses SKIP).
 
 pkgname=clevo-cc-linux
 pkgver=0.2.2
 pkgrel=1
-pkgdesc="Clevo (蓝天) control center: fan and performance mode control (DCHU/ACPI)"
+pkgdesc="Clevo (蓝天) control center: daemon, CLI, Qt UI and DKMS driver"
 arch=('x86_64')
-url="https://github.com/BoringNeko/Clevo-cc30-linux"
+url="https://github.com/aipno/clevo-cc-linux"
 license=('MIT' 'Apache' 'GPL2')
-depends=('dbus' 'polkit' 'glibc' 'gcc-libs' 'systemd-libs')
+depends=('dbus' 'polkit' 'glibc' 'gcc-libs' 'systemd-libs' 'pyside6')
 makedepends=('cargo' 'rust' 'dkms' 'openssl' 'clang' 'llvm' 'pkgconf' 'systemd')
 optdepends=(
   'acpi_call-dkms: read-only fallback backend when the clevo-cc driver is absent'
-  'pyside6: desktop UI (run ui-pyside/run.sh from the source tree)'
 )
+# makepkg's default -flto=auto produces GCC LTO objects for the bundled static
+# hidapi; ld.lld cannot link them, so the Rust binaries lose all hid_* symbols.
+options=(!lto)
 install="${pkgname}.install"
 source=("${pkgname}-${pkgver}.tar.gz")
 # Replace with the real checksum before publishing.
@@ -43,12 +47,28 @@ package() {
   # Daemon integration files.
   install -Dm644 packaging/dbus/org.clevo.CC.conf     "${pkgdir}/usr/share/dbus-1/system.d/org.clevo.CC.conf"
   install -Dm644 packaging/polkit/org.clevo.CC.policy "${pkgdir}/usr/share/polkit-1/actions/org.clevo.CC.policy"
+  install -Dm644 packaging/polkit/49-clevo-cc.rules   "${pkgdir}/usr/share/polkit-1/rules.d/49-clevo-cc.rules"
   install -Dm644 packaging/systemd/clevod.service     "${pkgdir}/usr/lib/systemd/system/clevod.service"
   install -Dm644 packaging/udev/99-clevo-cc.rules     "${pkgdir}/usr/lib/udev/rules.d/99-clevo-cc.rules"
 
   # Man pages.
   install -Dm644 packaging/man/clevod.8   "${pkgdir}/usr/share/man/man8/clevod.8"
   install -Dm644 packaging/man/clevo-cc.1 "${pkgdir}/usr/share/man/man1/clevo-cc.1"
+
+  # Qt UI. The app locates i18n.json and the QML files relative to main.py.
+  local ui="${pkgdir}/usr/share/clevo-cc/ui-pyside"
+  install -d "$ui"
+  install -Dm644 ui-pyside/main.py     "$ui/main.py"
+  install -Dm644 ui-pyside/backend.py  "$ui/backend.py"
+  install -Dm644 ui-pyside/hardware.py "$ui/hardware.py"
+  install -Dm644 ui-pyside/Main.qml    "$ui/Main.qml"
+  install -Dm644 ui-pyside/i18n.json   "$ui/i18n.json"
+  install -Dm644 ui-pyside/utils.js    "$ui/utils.js"
+  cp -a ui-pyside/pages ui-pyside/cards ui-pyside/components "$ui/"
+  find "$ui" -type d -name __pycache__ -prune -exec rm -rf {} +
+  install -Dm755 packaging/arch/clevo-cc-ui "${pkgdir}/usr/bin/clevo-cc-ui"
+  install -Dm644 packaging/desktop/org.clevo.cc.ui.qt.desktop \
+      "${pkgdir}/usr/share/applications/org.clevo.cc.ui.qt.desktop"
 
   # Kernel driver sources for DKMS.
   install -d "${pkgdir}/usr/src/clevo-cc-${pkgver}"
