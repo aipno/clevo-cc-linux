@@ -12,7 +12,7 @@
 | `clevo-transport` | Mock 无依赖；`acpi_call`/driver 需 Linux | ✅ 任意 Linux |
 | `clevo-cc-cli` | D-Bus（zbus） | ✅ 任何有 D-Bus 的 Linux |
 | `clevod` | systemd + D-Bus + polkit | ✅ 任何有 systemd/polkit 的 Linux |
-| `ui-pyside/`（Qt） | PySide6、Qt Quick、D-Bus | ✅ 主流发行版 |
+| `ui-qt/`（C++/Qt 6） | Qt Quick / QML、D-Bus | ✅ 主流发行版 |
 | `kernel/clevo-cc` | Linux 内核 ACPI 子系统 | ✅ 跨内核可编；**协议只保证 P15 23** |
 
 ## 2. 支持等级
@@ -97,16 +97,17 @@ make -C /usr/lib/modules/$(uname -r)/build M=$PWD LLVM=1
 > 普通 GCC 内核无需 `LLVM=1`。`kernel/clevo-cc/Makefile` 会读目标内核的
 > `CONFIG_CC_IS_CLANG` 自动选择，也可显式 `make LLVM=1` 覆盖（见 `install.md` §2）。
 
-### 3.3 UI（PySide6 + QML）
+### 3.3 UI（C++ / Qt 6 + QML）
 
-UI 从源码目录运行：`ui-pyside/run.sh`。需要 PySide6 和 Qt Quick：
+UI 从源码目录运行：`ui-qt/run.sh`。需要 C++17 编译器、CMake 和 Qt 6 开发包：
 
 | 发行版 | 包 |
 |---|---|
-| Arch / CachyOS | `pyside6` |
-| Debian / Ubuntu | `python3-pyside6.qml` |
-| Fedora | `python3-pyside6` |
-| 通用（pip） | `pip install PySide6` |
+| Arch / CachyOS | `base-devel cmake qt6-base qt6-declarative` |
+| Debian / Ubuntu | `build-essential cmake qt6-base-dev qt6-declarative-dev` |
+| Fedora | `gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel` |
+
+`run.sh` 首次运行会自动构建到 `ui-qt/build/`，之后直接启动。
 
 > 托盘图标在 Linux 上依赖桌面环境的 StatusNotifier 宿主；KDE/GNOME 通常自带。
 > 托盘菜单包含性能模式切换（`▶` 标记当前模式）、打开控制中心和退出，切换经

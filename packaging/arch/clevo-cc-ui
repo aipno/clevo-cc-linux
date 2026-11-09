@@ -1,4 +1,0 @@
-#!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
-# Launcher for the installed Qt UI.
-exec /usr/bin/python3 /usr/share/clevo-cc/ui-pyside/main.py "$@"

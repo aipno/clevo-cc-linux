@@ -102,7 +102,7 @@ fi
 
 log "daemon is active"
 dkms status || true
-pacman -Qo /usr/bin/clevod /usr/bin/clevo-cc /usr/share/clevo-cc/ui-pyside/main.py
+pacman -Qo /usr/bin/clevod /usr/bin/clevo-cc /usr/bin/clevo-cc-ui
 
 cat <<EOF
 

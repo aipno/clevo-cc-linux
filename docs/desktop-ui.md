@@ -1,14 +1,15 @@
 # 桌面 UI 使用说明
 
-桌面 UI 是 [`ui-pyside/`](../ui-pyside/README.md) 里的 PySide6 + QML 应用，通过
+桌面 UI 是 [`ui-qt/`](../ui-qt/README.md) 里的 C++ / Qt 6 + QML 应用，通过
 `clevod` 的 D-Bus 接口读取和保存设置。用登录用户启动 UI，不要用 `sudo`。
 
 ```bash
-./ui-pyside/run.sh          # 打开控制中心
-./ui-pyside/run.sh --tray   # 只驻留托盘（登录自启动使用）
+./ui-qt/run.sh          # 打开控制中心
+./ui-qt/run.sh --tray   # 只驻留托盘（登录自启动使用）
 ```
 
-依赖系统包 `pyside6`（Arch/CachyOS 包名）和正在运行的 `clevod`。
+依赖 CMake、C++17 编译器和 Qt 6 开发包（Arch/CachyOS：`cmake qt6-base qt6-declarative`）
+以及正在运行的 `clevod`。`run.sh` 首次运行会自动构建到 `ui-qt/build/`。
 
 ## 页面
 

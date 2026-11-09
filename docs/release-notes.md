@@ -1,6 +1,6 @@
 > **构建包未经完整验收，不保证所有机型可用。** 仅作方便尝试，请自行评估风险。
 > deb/rpm 包含守护进程、CLI 与内核驱动源码（DKMS）；桌面 UI 需从源码运行
-> `ui-pyside/run.sh`。
+> `ui-qt/run.sh`。
 
 ### Fix
 
@@ -15,3 +15,7 @@
 - 添加设置充电阈值
 - 添加 UI 登录自启动
 - 完善只读 doctor 诊断
+
+### Change
+
+- 桌面 UI 迁移到 C++ / Qt 6 + QML（`ui-qt/`），QML 和翻译表编译进 `clevo-cc-ui`

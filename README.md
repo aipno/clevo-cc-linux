@@ -41,7 +41,7 @@
   本机已通过 D-Bus 设置并回读启用的 40–80% 窗口；完整充电周期和重启恢复待真机验收。
   内核 `platform_profile` 与四种性能模式共用写入路径，桌面切换会同步到 daemon。
   使用和真机验收见 [`docs/power.md`](docs/power.md)。
-- **桌面 UI**：PySide6 + QML 实现（[`ui-pyside/`](ui-pyside/README.md)），EC 操作只经 D-Bus
+- **桌面 UI**：C++ / Qt 6 + QML 实现（[`ui-qt/`](ui-qt/README.md)），EC 操作只经 D-Bus
   通信（桌面亮度/音量走宿主接口）；使用 Qt 原生控件和系统主题，系统 / 风扇 / LED 键盘 /
   电源与电池页面、CPU/GPU 硬件占用、内存与 zram/swap、硬盘挂载占用、可拖拽编辑的风扇曲线。
 - **系统托盘**：原生菜单直接切换性能模式（`▶` 标记当前模式）、打开控制中心、退出；
@@ -64,7 +64,7 @@
 ## 架构
 
 ```
-UI (PySide6 + QML)          ─┐
+UI (C++ / Qt 6 + QML)       ─┐
 CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ clevod
                                                                ├─▶ 内核驱动 / acpi_call ─▶ 固件
                                                                └─▶ power_supply / platform_profile
@@ -80,7 +80,7 @@ CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ 
 |---|---|
 | 协议层 / 传输 / CLI / 守护进程 | Rust（`zbus`、`tokio`、`serde`） |
 | 内核驱动 | C（ACPI platform driver，GPL-2.0-only，DKMS） |
-| 桌面 UI | PySide6 + QML（Qt Quick） |
+| 桌面 UI | C++ / Qt 6（Qt Quick + QML） |
 | 集成 | D-Bus、PolicyKit、systemd、udev、DKMS |
 
 ## 安装
@@ -90,8 +90,8 @@ sudo packaging/install.sh                 # 装驱动(DKMS)+守护进程+D-Bus/p
 sudo packaging/install.sh --enable        # 并立即启动 clevod
 sudo packaging/uninstall.sh               # 卸载应用与系统集成；不恢复之前的充电策略
 
-# 桌面 UI（需要 PySide6，用登录用户运行）
-./ui-pyside/run.sh
+# 桌面 UI（需要 CMake + Qt 6 开发包，用登录用户运行）
+./ui-qt/run.sh
 ```
 
 先用 `packaging/install.sh --dry-run` 预览。发行版包（deb / rpm）

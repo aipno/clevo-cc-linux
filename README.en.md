@@ -54,7 +54,7 @@ UI added.
   synced to the daemon. Native read/write of an enabled 40–80% window is verified
   on the local machine; a complete charging cycle and reboot replay still need
   hardware acceptance testing. See [`docs/power.md`](docs/power.md).
-- **Desktop UI**: a PySide6 + QML app ([`ui-pyside/`](ui-pyside/README.md)); EC
+- **Desktop UI**: a C++ / Qt 6 + QML app ([`ui-qt/`](ui-qt/README.md)); EC
   access goes only over D-Bus (desktop brightness/volume use host interfaces).
   Native Qt Quick controls with the system palette, a system dashboard, fan, LED
   keyboard and power pages, CPU/GPU hardware usage, memory and zram/swap, disk
@@ -86,7 +86,7 @@ UI added.
 ## Architecture
 
 ```
-UI (PySide6 + QML)          ─┐
+UI (C++ / Qt 6 + QML)       ─┐
 CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ clevod
                                                                ├─▶ kernel driver / acpi_call ─▶ firmware
                                                                └─▶ power_supply / platform_profile
@@ -104,7 +104,7 @@ CLI (--transport dbus)      ─┴─▶ org.clevo.CC (D-Bus, PolicyKit) ─▶ 
 |---|---|
 | Protocol / transport / CLI / daemon | Rust (`zbus`, `tokio`, `serde`) |
 | Kernel driver | C (ACPI platform driver, GPL-2.0-only, DKMS) |
-| Desktop UI | PySide6 + QML (Qt Quick) |
+| Desktop UI | C++ / Qt 6 (Qt Quick + QML) |
 | Integration | D-Bus, PolicyKit, systemd, udev, DKMS |
 
 ## Install
@@ -114,8 +114,8 @@ sudo packaging/install.sh                 # driver (DKMS) + daemon + D-Bus/polki
 sudo packaging/install.sh --enable        # and start clevod now
 sudo packaging/uninstall.sh               # remove software; does not restore previous charge settings
 
-# Desktop UI (needs PySide6, run as the logged-in user)
-./ui-pyside/run.sh
+# Desktop UI (needs CMake + Qt 6 dev packages, run as the logged-in user)
+./ui-qt/run.sh
 ```
 
 Preview first with `packaging/install.sh --dry-run`. Distribution packages (deb,

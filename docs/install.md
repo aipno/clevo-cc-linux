@@ -61,7 +61,7 @@ sudo packaging/install.sh --enable   # 顺带启用并启动 clevod
 --dry-run        只打印将要执行的操作
 ```
 
-> 源码安装器不安装桌面 UI：装好系统组件后从源码目录运行 `ui-pyside/run.sh`。
+> 源码安装器不安装桌面 UI：装好系统组件后从源码目录运行 `ui-qt/run.sh`。
 > Arch 包 `clevo-cc-linux` 则包含 `clevo-cc-ui` 和桌面菜单项。
 
 > 构建使用**当前用户**的 Rust 工具链（遵循标准的 `CARGO_HOME` / `RUSTUP_HOME`），
@@ -149,7 +149,7 @@ sudo systemctl start clevod
 ```bash
 cd /path/to/clevo-cc30-linux-git
 sudo packaging/install.sh --enable
-./ui-pyside/run.sh                     # 用登录用户启动，勿用 sudo
+./ui-qt/run.sh                     # 用登录用户启动，勿用 sudo
 ```
 
 内核同时注册标准 LED class 设备，供 KDE/PowerDevil 等桌面组件调节亮度。
@@ -458,16 +458,19 @@ pkcheck --action-id org.clevo.CC.set-fan-mode --process $$
 
 ## 4. 桌面 UI
 
-桌面 UI 是 PySide6 + QML 应用，只通过 D-Bus 读取/控制，不直接接触硬件。
+桌面 UI 是 C++ / Qt 6 + QML 应用，只通过 D-Bus 读取/控制，不直接接触硬件。
 用登录用户运行，不要用 `sudo`：
 
 ```bash
-# 依赖（Arch/CachyOS 包名；Debian/Ubuntu 用 python3-pyside6.qml）
-sudo pacman -S --needed pyside6
+# 依赖（Arch/CachyOS 包名；Debian/Ubuntu 用 qt6-base-dev qt6-declarative-dev）
+sudo pacman -S --needed cmake qt6-base qt6-declarative
 
-./ui-pyside/run.sh          # 打开控制中心
-./ui-pyside/run.sh --tray   # 只驻留托盘
+./ui-qt/run.sh          # 打开控制中心
+./ui-qt/run.sh --tray   # 只驻留托盘
 ```
+
+`run.sh` 首次运行会自动配置并构建到 `ui-qt/build/`。也可以手动执行
+`cmake -S ui-qt -B ui-qt/build -DCMAKE_BUILD_TYPE=Release && cmake --build ui-qt/build`。
 
 Arch 包 `clevo-cc-linux` 已包含同一份 UI：安装后运行 `clevo-cc-ui`，或从
 应用菜单打开「Clevo 控制中心」。
@@ -650,7 +653,7 @@ scripts/run-tests.sh --kernel     # 只编译内核模块
 ```bash
 dbus-run-session -- cargo test --workspace        # Rust，含 D-Bus（推荐）
 cargo test --workspace                            # 无 session bus 时 D-Bus 测试自动跳过
-python3 -m unittest discover -s ui-pyside/tests -v
+ctest --test-dir ui-qt/build --output-on-failure
 make -C kernel/clevo-cc                            # 需内核 headers
 ```
 

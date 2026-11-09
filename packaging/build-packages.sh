@@ -7,7 +7,7 @@
 #   rpm      clevo-cc-linux, %post drives dkms
 #   all      deb + rpm
 #
-# The desktop UI (ui-pyside) is run from source and is not packaged here.
+# The desktop UI (ui-qt) is run from source and is not packaged here.
 #
 # Debian packages are assembled directly with dpkg-deb, so no debhelper / dh is
 # needed (it is not available outside Debian). packaging/debian/ is kept for

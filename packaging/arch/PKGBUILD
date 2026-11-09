@@ -16,8 +16,8 @@ pkgdesc="Clevo (蓝天) control center: daemon, CLI, Qt UI and DKMS driver"
 arch=('x86_64')
 url="https://github.com/aipno/clevo-cc-linux"
 license=('MIT' 'Apache' 'GPL2')
-depends=('dbus' 'polkit' 'glibc' 'gcc-libs' 'systemd-libs' 'pyside6')
-makedepends=('cargo' 'rust' 'dkms' 'openssl' 'clang' 'llvm' 'pkgconf' 'systemd')
+depends=('dbus' 'polkit' 'glibc' 'gcc-libs' 'systemd-libs' 'qt6-base' 'qt6-declarative')
+makedepends=('cargo' 'rust' 'dkms' 'openssl' 'clang' 'llvm' 'pkgconf' 'systemd' 'cmake')
 optdepends=(
   'acpi_call-dkms: read-only fallback backend when the clevo-cc driver is absent'
 )
@@ -37,6 +37,10 @@ build() {
   cd "${srcdir}/clevo-cc-linux-${pkgver}"
   export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
   cargo build --release --locked -p clevod -p clevo-cc-cli
+
+  cmake -S ui-qt -B build-ui -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+      -DBUILD_TESTING=OFF
+  cmake --build build-ui --parallel
 }
 
 package() {
@@ -55,18 +59,8 @@ package() {
   install -Dm644 packaging/man/clevod.8   "${pkgdir}/usr/share/man/man8/clevod.8"
   install -Dm644 packaging/man/clevo-cc.1 "${pkgdir}/usr/share/man/man1/clevo-cc.1"
 
-  # Qt UI. The app locates i18n.json and the QML files relative to main.py.
-  local ui="${pkgdir}/usr/share/clevo-cc/ui-pyside"
-  install -d "$ui"
-  install -Dm644 ui-pyside/main.py     "$ui/main.py"
-  install -Dm644 ui-pyside/backend.py  "$ui/backend.py"
-  install -Dm644 ui-pyside/hardware.py "$ui/hardware.py"
-  install -Dm644 ui-pyside/Main.qml    "$ui/Main.qml"
-  install -Dm644 ui-pyside/i18n.json   "$ui/i18n.json"
-  install -Dm644 ui-pyside/utils.js    "$ui/utils.js"
-  cp -a ui-pyside/pages ui-pyside/cards ui-pyside/components "$ui/"
-  find "$ui" -type d -name __pycache__ -prune -exec rm -rf {} +
-  install -Dm755 packaging/arch/clevo-cc-ui "${pkgdir}/usr/bin/clevo-cc-ui"
+  # Qt UI: QML, i18n and icons are embedded in the binary.
+  install -Dm755 build-ui/clevo-cc-ui "${pkgdir}/usr/bin/clevo-cc-ui"
   install -Dm644 packaging/desktop/org.clevo.cc.ui.qt.desktop \
       "${pkgdir}/usr/share/applications/org.clevo.cc.ui.qt.desktop"
 

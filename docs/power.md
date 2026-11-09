@@ -222,7 +222,7 @@ dbus-run-session -- cargo test --workspace
 bash scripts/tests-kernel-gcmd.sh
 bash scripts/tests-kernel-profile.sh
 bash scripts/tests-kernel-charge.sh
-python3 -m unittest discover -s ui-pyside/tests -v
+ctest --test-dir ui-qt/build --output-on-failure
 ```
 
 覆盖档位校验、电池路径绑定、授权拒绝、读回不匹配、失败恢复、旧配置迁移和重放。

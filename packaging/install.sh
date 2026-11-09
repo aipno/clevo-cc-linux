@@ -415,7 +415,7 @@ Next steps:
   - start now:            sudo systemctl enable --now clevod
   - check:                systemctl status clevod
   - CLI through the bus:  clevo-cc --transport dbus fan status
-  - graphical UI:         run ui-pyside/run.sh (needs PySide6)
+  - graphical UI:         run ui-qt/run.sh (needs CMake + Qt 6 dev packages)
   - passwordless writes:  sudo packaging/install.sh --allow-user (docs/install.md §3.1)
   - uninstall everything: sudo packaging/uninstall.sh
 EOF

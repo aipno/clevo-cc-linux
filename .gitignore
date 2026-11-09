@@ -27,6 +27,10 @@ Thumbs.db
 # Distribution build output.
 /dist/
 
+# Local CMake build output for the Qt UI.
+/build/
+/ui-qt/build/
+
 # Test / tooling output
 *.tsbuildinfo
 .eslintcache

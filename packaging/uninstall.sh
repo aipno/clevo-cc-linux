@@ -90,7 +90,8 @@ fi
 run rm -f "${DESTDIR}${PREFIX}/bin/clevod" "${DESTDIR}${PREFIX}/bin/clevo-cc" \
     "${DESTDIR}${PREFIX}/bin/clevo-cc-ui" "${DESTDIR}${PREFIX}/bin/clevo-cc-ui-electron"
 
-# --- legacy Tauri/Electron UI files ------------------------------------------
+# --- legacy Tauri/Electron/PySide UI files -----------------------------------
+run rm -rf "${DESTDIR}${PREFIX}/share/clevo-cc"
 run rm -rf "${DESTDIR}${PREFIX}/lib/clevo-cc-ui-electron"
 
 # --- man pages ---------------------------------------------------------------

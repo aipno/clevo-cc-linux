@@ -36,6 +36,7 @@ mkdir -p "${BUILD}/stage/${SOURCE_NAME}"
 rsync -a \
     --exclude='.git' \
     --exclude='target' \
+    --exclude='build' \
     --exclude='__pycache__' \
     --exclude='.venv' \
     "${REPO_ROOT}/" "${BUILD}/stage/${SOURCE_NAME}/"

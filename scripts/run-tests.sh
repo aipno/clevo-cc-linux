@@ -11,9 +11,9 @@
 # Nothing here touches the hardware: the Rust and UI suites run against
 # hand-written fixtures, and the kernel step only compiles the module.
 #
-# Requirements: cargo, rustfmt, clippy, python3 + PySide6 (UI), a session bus
-# for the D-Bus integration tests (dbus-run-session), kernel headers (kernel
-# step).
+# Requirements: cargo, rustfmt, clippy, cmake + Qt 6 dev packages (UI), a
+# session bus for the D-Bus integration tests (dbus-run-session), kernel headers
+# (kernel step).
 
 set -uo pipefail
 
@@ -82,19 +82,21 @@ if [ "$WANT_RUST" = 1 ]; then
 fi
 
 if [ "$WANT_UI" = 1 ]; then
-    if ! command -v python3 >/dev/null 2>&1; then
-        echo "!! skipping UI: python3 not found" >&2
+    if ! command -v cmake >/dev/null 2>&1; then
+        echo "!! skipping UI: cmake not found" >&2
         FAILED=1
-    elif ! python3 -c "import PySide6" >/dev/null 2>&1; then
-        echo "!! skipping UI: PySide6 not installed" >&2
+    elif ! pkg-config --exists Qt6Core Qt6Quick Qt6DBus Qt6QuickControls2 2>/dev/null; then
+        echo "!! skipping UI: Qt 6 development packages not installed" >&2
         FAILED=1
     else
-        step "UI: Python compile"
-        try python3 -m compileall -q ui-pyside
+        step "UI: configure"
+        try cmake -S ui-qt -B build/ui-tests -DCMAKE_BUILD_TYPE=Release
+
+        step "UI: build"
+        try cmake --build build/ui-tests -j "$(nproc)"
 
         step "UI: Qt logic tests"
-        try env QT_QPA_PLATFORM=offscreen \
-            python3 -m unittest discover -s ui-pyside/tests -v
+        try ctest --test-dir build/ui-tests --output-on-failure
     fi
 fi
 

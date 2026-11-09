@@ -1,22 +1,44 @@
-# Clevo Control Center · Qt (PySide6 + QML)
+# Clevo Control Center · Qt 6 (C++ + QML)
 
-本目录是项目的桌面 UI（PySide6 + QML）。读取与写入只经过 `org.clevo.CC`
+本目录是项目的桌面 UI（C++ / Qt 6 + QML）。读取与写入只经过 `org.clevo.CC`
 D-Bus 守护进程，PolicyKit、持久化和 EC 访问都不在 UI 进程里。
 
 D-Bus 调用在独立的 `QThread` 中执行，PolicyKit 授权或慢速硬件读写不会冻结窗口。
+QML 和翻译表都编译进 `clevo-cc-ui` 二进制，安装时不需要额外的运行时文件；
+托盘图标使用系统主题。
 
 界面使用 Qt Quick Controls 的 Fusion 风格和系统调色板，窗口、标签页、下拉框、
 滑块、开关和对话框都是 Qt 原生控件；只有风扇曲线需要自绘。
 
-## 运行
+## 构建与运行
+
+依赖 C++17 编译器、CMake 和 Qt 6 开发包（Core / Gui / Widgets / Qml / Quick /
+QuickControls2 / DBus / Network）：
 
 ```bash
-cd ui-pyside
-./run.sh                 # 打开控制中心
+# Arch / CachyOS
+sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative
+
+# Debian / Ubuntu
+sudo apt install build-essential cmake qt6-base-dev qt6-declarative-dev
+
+# Fedora
+sudo dnf install gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel
+```
+
+```bash
+cd ui-qt
+./run.sh                 # 首次运行会自动配置并构建，然后打开控制中心
 ./run.sh --tray          # 登录自启动时使用：只驻留托盘
 ```
 
-依赖：`pyside6`（CachyOS/Arch 系统包）和正在运行的 `clevod`。
+也可以手动构建：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/clevo-cc-ui
+```
 
 ## 页面
 
@@ -49,21 +71,25 @@ cd ui-pyside
 ## 自检
 
 ```bash
-python3 -m unittest discover -s tests -v  # 纯逻辑：曲线/键盘 JSON
-python3 main.py --smoke-test            # 只测 D-Bus 数据
+ctest --test-dir build --output-on-failure  # 纯逻辑：曲线/键盘/电源 JSON、音量与 PCI 解析
+./run.sh --smoke-test                       # 只测 D-Bus 数据
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-  python3 main.py --smoke-ui            # 加载完整 QML 1.8 秒后退出
+  ./run.sh --smoke-ui                       # 加载完整 QML 1.8 秒后退出
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-  python3 main.py --smoke-i18n          # 验证中英切换，标题随笔刷新
+  ./run.sh --smoke-i18n                     # 验证中英切换，标题随笔刷新
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-  python3 main.py --screenshot /tmp/clevo-qt.png
+  ./run.sh --screenshot /tmp/clevo-qt.png
 ```
 
 ## 文件
 
-- `main.py`：入口、单实例、托盘、自检/截图参数
-- `backend.py`：D-Bus 线程、语言、autostart、窗口与托盘
-- `hardware.py`：CPU/GPU、内存和磁盘读数
+- `CMakeLists.txt`：Qt 6 构建、资源嵌入和 CTest
+- `src/main.cpp`：入口、单实例、托盘、自检/截图参数
+- `src/backend.*`：D-Bus 线程、语言、autostart、窗口与托盘
+- `src/daemonworker.*`：后台 D-Bus 队列、轮询与写入
+- `src/hardware.*`：CPU/GPU、内存、磁盘、背光与音量读数
+- `src/parsing.*`：曲线/键盘/电源 JSON 解析
+- `src/i18n.*`：`i18n.json` 加载与查表
 - `pages/`：四个原生控件页面
 - `cards/BatteryCard.qml`：电池状态与充电阈值
 - `components/FanCurve.qml`：可拖拽的风扇曲线（唯一自绘控件）

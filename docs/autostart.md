@@ -9,12 +9,13 @@ The switch manages the current user's
 `$XDG_CONFIG_HOME/autostart/org.clevo.cc.ui.qt.desktop`, falling back to
 `~/.config/autostart/org.clevo.cc.ui.qt.desktop`. No root permission is needed.
 Disabling writes `Hidden=true` and does not quit an already running UI. The entry
-launches `ui-pyside/main.py --tray` with the interpreter that registered it.
+launches `clevo-cc-ui --tray` with the absolute binary path that registered it.
 
-The entry records the current checkout and interpreter path. After moving the
-source tree or changing Python installations, disable and re-enable the switch
-to update the entry. Source-checkout registrations depend on the checkout
-remaining available.
+The entry records the current binary path. Launching the UI from a new source
+checkout rewrites a stale `Exec` line automatically; toggling the switch off and
+on also updates it. Source-checkout registrations depend on that build directory
+remaining available. Installed packages use `/usr/bin/clevo-cc-ui` and are
+unaffected by source moves.
 
 Save failures are shown in the settings pane and leave the previous switch
 value intact. There is no browser-only/localStorage substitute for registration.
@@ -22,7 +23,7 @@ value intact. There is no browser-only/localStorage substitute for registration.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s ui-pyside/tests -v
+ctest --test-dir ui-qt/build --output-on-failure
 ```
 
 The unit tests cover the pure logic; enabling and disabling the switch can be
