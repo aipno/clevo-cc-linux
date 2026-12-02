@@ -1,10 +1,15 @@
 [Unit]
 Description=Clevo control-center daemon (fan and performance mode)
 Documentation=man:clevod(8)
-After=multi-user.target systemd-modules-load.service
+After=multi-user.target systemd-modules-load.service modprobe@clevo-cc.service
 # Prefer the kernel driver. If it is built and loaded, the daemon uses its
 # sysfs/hwmon backend (the write path); otherwise it falls back to the
 # read-only acpi_call backend. Neither module is mandatory.
+#
+# Ordering matters: startup replays the saved fan/performance modes through
+# the driver, so the sysfs nodes must exist first. Without `After=` the daemon
+# can race the module, fail the writes and report the modes as unknown until
+# the user picks one again.
 Wants=modprobe@clevo-cc.service
 After=modprobe@acpi_call.service
 

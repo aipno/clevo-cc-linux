@@ -55,7 +55,9 @@ Options parseOptions(int argc, char *argv[])
 int runSmokeTest(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
-    Backend backend(true);
+    // The smoke test has no window; treat it as visible so the overview
+    // telemetry (CPU/GPU/memory) is exercised rather than cached as empty.
+    Backend backend(false);
     int result = 1;
 
     QTimer::singleShot(2200, &app, [&app, &backend, &result]() {

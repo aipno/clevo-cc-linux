@@ -22,6 +22,7 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QSystemTrayIcon>
+#include <QWindow>
 #include <QtMath>
 
 #include <optional>
@@ -115,6 +116,8 @@ Backend::Backend(bool startHidden, QObject *parent)
     m_worker = new DaemonWorker();
     connect(m_worker, &DaemonWorker::snapshotReady, this, &Backend::onSnapshot);
     connect(m_worker, &DaemonWorker::writeFinished, this, &Backend::onWriteFinished);
+    m_window_visible = !m_start_hidden;
+    m_worker->setUiState(m_window_visible, true);
     m_worker->start();
 }
 
@@ -253,6 +256,18 @@ void Backend::onSnapshot(const QVariantMap &snapshot)
 void Backend::onWriteFinished(const QString &action, bool ok, const QString &key,
                               const QString &detail)
 {
+    if (action == QLatin1String("screenBrightness") || action == QLatin1String("outputVolume")) {
+        // Host-session actions are not daemon writes; they do not participate
+        // in the daemon's busy state and their failure is not sticky, matching
+        // the previous in-process behaviour.
+        if (!ok)
+            setErrorKey(key.isEmpty() ? QStringLiteral("error.call") : key, detail);
+        else if (!m_error_sticky)
+            clearErrorState();
+        emit operationFinished(action, ok, detail);
+        return;
+    }
+
     setBusy(false);
     if (action == QLatin1String("poll") || action == QLatin1String("refresh")) {
         if (!ok)
@@ -323,14 +338,15 @@ void Backend::setKeyboardZone(const QString &zone, const QVariantList &color)
 
 void Backend::setScreenBrightness(int percent)
 {
-    if (!hardware::setBacklight(percent))
-        setErrorKey(QStringLiteral("error.backlight"));
+    if (m_worker != nullptr)
+        m_worker->enqueue(QStringLiteral("screenBrightness"), QString(),
+                          {qBound(0, percent, 100)});
 }
 
 void Backend::setOutputVolume(int percent)
 {
-    if (!hardware::setVolume(percent))
-        setErrorKey(QStringLiteral("error.volume"));
+    if (m_worker != nullptr)
+        m_worker->enqueue(QStringLiteral("outputVolume"), QString(), {qBound(0, percent, 100)});
 }
 
 void Backend::setChargeThresholds(const QString &battery, int start, int end, int enabled)
@@ -473,7 +489,27 @@ void Backend::setAutostart(bool enabled)
 void Backend::attachWindow(QQuickWindow *window)
 {
     m_window = window;
+    m_window_visible = window->isVisible();
+    connect(window, &QWindow::visibleChanged, this, [this, window]() {
+        m_window_visible = window->isVisible();
+        updateTelemetryState();
+    });
     updateWindowTitle();
+    updateTelemetryState();
+}
+
+void Backend::setActivePage(const QString &page)
+{
+    m_active_page = page;
+    updateTelemetryState();
+}
+
+void Backend::updateTelemetryState()
+{
+    if (m_worker == nullptr)
+        return;
+    m_worker->setUiState(m_window_visible,
+                         m_active_page == QLatin1String("overview"));
 }
 
 void Backend::updateWindowTitle()

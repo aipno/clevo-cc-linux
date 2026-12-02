@@ -16,7 +16,11 @@ ifneq ($(shell grep -l 'devm_platform_profile_register' $(srctree)/include/linux
 ccflags-y += -DCLEVO_PROFILE_DEVICE_API
 endif
 
-KDIR ?= /lib/modules/$(shell uname -r)/build
+# DKMS passes KERNELRELEASE for the *target* kernel; it can differ from the
+# running kernel when a kernel package is installed before rebooting. Prefer
+# it over `uname -r`, otherwise the build uses the old kernel's headers.
+KERNELRELEASE ?= $(shell uname -r)
+KDIR ?= /lib/modules/$(KERNELRELEASE)/build
 
 # Auto-detect a Clang-built kernel when LLVM is not set on the command line.
 # CONFIG_CC_IS_CLANG is present in the kernel .config shipped by most distros.

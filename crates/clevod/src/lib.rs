@@ -38,7 +38,7 @@ pub const DBUS_INTERFACE: &str = "org.clevo.CC";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clevo_proto::command::{CMD_FAN_CURVE_WRITE, CMD_MAIN, SUB_FAN_MODE};
+    use clevo_proto::command::{CMD_FAN_CURVE_READ, CMD_FAN_CURVE_WRITE, CMD_MAIN, SUB_FAN_MODE};
     use clevo_proto::constants::PAYLOAD_LEN;
     use clevo_proto::fan_curve::{FanCurve, FanPoint};
     use clevo_transport::{
@@ -189,6 +189,63 @@ mod tests {
         fn writable(&self) -> bool {
             true
         }
+    }
+
+    struct CurveCountingTransport {
+        mock: MockTransport,
+        curve_reads: Arc<Mutex<usize>>,
+    }
+
+    impl Transport for CurveCountingTransport {
+        fn execute(
+            &self,
+            command: u32,
+            payload: &[u8; PAYLOAD_LEN],
+        ) -> Result<Vec<u8>, TransportError> {
+            if command == CMD_FAN_CURVE_READ.get() {
+                *self.curve_reads.lock().unwrap() += 1;
+            }
+            self.mock.execute(command, payload)
+        }
+
+        fn read_app_settings(
+            &self,
+            _page: u8,
+            _offset: u16,
+            _len: u16,
+        ) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::Unsupported("no AppSettings channel".into()))
+        }
+
+        fn write_app_settings(
+            &self,
+            _page: u8,
+            _offset: u16,
+            _data: &[u8],
+        ) -> Result<(), TransportError> {
+            Err(TransportError::Unsupported("no AppSettings channel".into()))
+        }
+
+        fn kind(&self) -> TransportKind {
+            TransportKind::Mock
+        }
+
+        fn writable(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn fan_count_is_cached_instead_of_read_every_poll() {
+        let curve_reads = Arc::new(Mutex::new(0));
+        let service = Service::new(Box::new(CurveCountingTransport {
+            mock: MockTransport::from_fixture_str(FIXTURE).unwrap(),
+            curve_reads: curve_reads.clone(),
+        }));
+        service.poll_fan().unwrap();
+        service.poll_fan().unwrap();
+        service.poll_fan().unwrap();
+        assert_eq!(*curve_reads.lock().unwrap(), 1);
     }
 
     #[test]
@@ -446,6 +503,61 @@ mod tests {
     }
 
     #[test]
+    fn saved_modes_are_reported_without_a_replay() {
+        // The firmware has no reliable current-mode query. Even with replay
+        // disabled, the last saved choice must reach `FanMode`/`PerfMode` so
+        // the UI does not show empty selectors for known settings.
+        let service = Service::new(mock(FIXTURE));
+        let cfg = config::Config {
+            fan_mode: Some(8),
+            perf_mode: Some(2),
+            apply_on_start: false,
+            ..config::Config::default()
+        };
+        assert!(service.apply_saved(&cfg).is_empty());
+        assert_eq!(service.state().lock().unwrap().fan_mode, Some(8));
+        assert_eq!(service.state().lock().unwrap().perf_mode, Some(2));
+    }
+
+    #[test]
+    fn a_failed_replay_does_not_report_unapplied_modes() {
+        // When the transport is writable the daemon actually attempts the
+        // replay. A failed write leaves the mode in effect unknown, so the
+        // saved value must not be cached as if it had been applied.
+        let transport = RecordingTransport {
+            fail_command: Some(CMD_MAIN.get()),
+            ..RecordingTransport::default()
+        };
+        let service = Service::new(Box::new(transport));
+        let cfg = config::Config {
+            fan_mode: Some(8),
+            perf_mode: Some(0),
+            ..config::Config::default()
+        };
+        let failures = service.apply_saved(&cfg);
+        assert!(!failures.is_empty(), "failed writes must be reported");
+        assert_eq!(service.state().lock().unwrap().fan_mode, None);
+        assert_eq!(service.state().lock().unwrap().perf_mode, None);
+    }
+
+    #[test]
+    fn unknown_saved_modes_are_not_reported() {
+        // `3` is the vendor's silent fan value, which the DSDT implements as a
+        // no-op and the daemon does not accept. A hand-edited file must not
+        // make the UI believe the machine is in that mode.
+        let service = Service::new(mock(FIXTURE));
+        let cfg = config::Config {
+            fan_mode: Some(3),
+            perf_mode: Some(9),
+            apply_on_start: false,
+            ..config::Config::default()
+        };
+        service.apply_saved(&cfg);
+        assert_eq!(service.state().lock().unwrap().fan_mode, None);
+        assert_eq!(service.state().lock().unwrap().perf_mode, None);
+    }
+
+    #[test]
     fn saved_curve_round_trips_through_config() {
         let transport = RecordingTransport::default();
         let service = Service::new(Box::new(transport.clone()));
@@ -541,9 +653,12 @@ mod tests {
     fn curve_json_is_well_formed() {
         let service = Service::new(mock(FIXTURE));
         let info = service.read_curve().unwrap();
-        let json = dbus::curve_to_json(&info);
-        assert!(json.starts_with("{\"fan_count\":2"));
-        assert!(json.contains("\"cpu\":[[40,25],[60,36],[80,53],[100,100]]"));
+        let json: serde_json::Value = serde_json::from_str(&dbus::curve_to_json(&info)).unwrap();
+        assert_eq!(json["fan_count"], 2);
+        assert_eq!(
+            json["cpu"],
+            serde_json::json!([[40, 25], [60, 36], [80, 53], [100, 100]])
+        );
     }
 
     /// A temp config path under a unique directory (no external crate needed).

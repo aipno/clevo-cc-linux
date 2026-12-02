@@ -86,8 +86,7 @@ impl DriverTransport {
         )))
     }
 
-    fn read_rpm(&self, which: &str) -> TransportResult<u32> {
-        let dir = self.hwmon_dir()?;
+    fn read_rpm_at(dir: &std::path::Path, which: &str) -> TransportResult<u32> {
         let path = dir.join(which);
         let text = std::fs::read_to_string(&path)
             .map_err(|e| TransportError::Io(format!("{}: {e}", path.display())))?;
@@ -110,23 +109,29 @@ impl DriverTransport {
     /// cannot be inverted for every class) and a double conversion. The GPU
     /// bytes are direct Celsius.
     ///
-    /// If `raw_status` is unavailable (an older module), the reply still carries
-    /// the speeds and reports no temperatures rather than inventing any.
+    /// If `raw_status` is available it is the fastest path: one command-12 read
+    /// carries the periods and temperatures. The hwmon fallback reads `fan1` and
+    /// `fan2` separately and therefore executes command 12 twice.
     fn fan_status_reply(&self) -> TransportResult<Vec<u8>> {
-        let cpu_rpm = self.read_rpm("fan1_input")?;
-        let gpu_rpm = self.read_rpm("fan2_input").unwrap_or(0);
-        let mut payload = vec![0u8; 42];
-        payload[2..4].copy_from_slice(&rpm_to_period(cpu_rpm).to_be_bytes());
-        payload[4..6].copy_from_slice(&rpm_to_period(gpu_rpm).to_be_bytes());
-
-        // Prefer the EC's own bytes so temperatures survive the round trip.
+        // Prefer the EC's own bytes: one sysfs read, one `_DSM` call, and the
+        // temperatures survive the round trip unchanged.
         if let Some(raw) = self.read_raw_status() {
             if raw.len() >= 25 {
+                let mut payload = vec![0u8; 42];
+                payload[2..6].copy_from_slice(&raw[2..6]);
                 payload[18] = raw[18];
                 payload[21] = raw[21];
                 payload[24] = raw[24];
+                return Ok(wrap_payload(&payload));
             }
         }
+
+        let dir = self.hwmon_dir()?;
+        let cpu_rpm = Self::read_rpm_at(&dir, "fan1_input")?;
+        let gpu_rpm = Self::read_rpm_at(&dir, "fan2_input").unwrap_or(0);
+        let mut payload = vec![0u8; 42];
+        payload[2..4].copy_from_slice(&rpm_to_period(cpu_rpm).to_be_bytes());
+        payload[4..6].copy_from_slice(&rpm_to_period(gpu_rpm).to_be_bytes());
         Ok(wrap_payload(&payload))
     }
 
@@ -408,7 +413,11 @@ impl Transport for DriverTransport {
     }
 
     fn writable(&self) -> bool {
-        true
+        // `--driver` is unconditional in the packaged unit, so a module that is
+        // not bound must not advertise write controls: `clevod` would accept
+        // the call and every write would fail at a missing sysfs node. Both
+        // attributes exist for as long as the driver is bound.
+        self.attr("fan_mode").exists() && self.attr("perf_mode").exists()
     }
 
     /// Read the driver's current `fan_mode` and `perf_mode` sysfs values.
@@ -479,6 +488,8 @@ mod tests {
             std::fs::write(root.join("perf_mode"), "unknown\n").unwrap();
             // A raw_status dump shaped like the driver's: len line + hex.
             let mut raw = [0u8; 42];
+            raw[2..4].copy_from_slice(&rpm_to_period(3718).to_be_bytes());
+            raw[4..6].copy_from_slice(&rpm_to_period(1788).to_be_bytes());
             raw[18] = 87; // CPU temp raw
             raw[21] = 35; // GPU1 temp, Celsius
             let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
@@ -541,6 +552,22 @@ mod tests {
             std::fs::write(fake.root.join("capabilities"), bad).unwrap();
             assert!(transport.read_capabilities().is_err());
         }
+    }
+
+    #[test]
+    fn status_prefers_raw_dump_over_separate_hwmon_reads() {
+        let fake = FakeSysfs::new("rawpref");
+        // If the transport still needed hwmon, these missing files would fail
+        // the read even though raw_status carries the same command-12 bytes.
+        std::fs::remove_file(fake.root.join("hwmon/hwmon0/fan1_input")).unwrap();
+        std::fs::remove_file(fake.root.join("hwmon/hwmon0/fan2_input")).unwrap();
+        let transport = fake.transport();
+        let reply = transport
+            .execute(CMD_FAN_STATUS.get(), &empty_payload())
+            .unwrap();
+        let payload = response_first_record(&reply).unwrap();
+        assert_eq!(payload[18], 87);
+        assert_eq!(payload[21], 35);
     }
 
     #[test]
@@ -646,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_fan_status_from_hwmon() {
+    fn reads_fan_status_from_the_raw_dump() {
         use clevo_proto::fan_status::period_raw_to_rpm;
 
         let fake = FakeSysfs::new("status");
@@ -780,5 +807,17 @@ mod tests {
         let (fan, perf) = t.current_modes().unwrap();
         assert_eq!(fan, Some(0)); // auto
         assert_eq!(perf, None); // "unknown" is not a known mode
+    }
+
+    #[test]
+    fn writable_requires_the_bound_driver_contract() {
+        let fake = FakeSysfs::new("writable");
+        let t = fake.transport();
+        assert!(t.writable());
+
+        // An unbound module leaves the platform device without these files;
+        // advertising writes then would turn every control into a failed call.
+        std::fs::remove_file(fake.root.join("fan_mode")).unwrap();
+        assert!(!t.writable());
     }
 }

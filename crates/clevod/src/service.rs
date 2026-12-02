@@ -404,10 +404,10 @@ impl Service {
         Ok(())
     }
 
-    /// Poll fan status (command 12) and the curve (command 13, for fan count).
+    /// Poll fan status (command 12), reusing the cached fan count from command 13.
     ///
-    /// A failed command 12 poll marks the cached readings stale; a failed curve
-    /// read leaves the previous fan count in effect (best-effort).
+    /// A failed command 12 poll marks the cached readings stale. Command 13 is
+    /// only issued until the fan count has been observed once.
     pub fn poll_fan(&self) -> Result<(), ServiceError> {
         let _ = self.clock.now_ms();
         let tdp = self.tdp_class();
@@ -436,7 +436,14 @@ impl Service {
             .execute(CMD_FAN_STATUS.get(), &empty_payload())?;
         let payload = response_first_record(&raw)?;
         let status = parse_fan_status(payload)?;
-        let fan_count = self.read_fan_count().unwrap_or(0);
+        // The fan count is a static machine property, but command 13 is a full
+        // EC read. Reuse the curve cached at startup (or by the first successful
+        // read here) instead of issuing command 13 on every 2 s poll.
+        let cached = { self.state.lock().unwrap().curve };
+        let fan_count = match cached {
+            Some(info) => info.fan_count,
+            None => self.read_curve().map(|info| info.fan_count).unwrap_or(0),
+        };
         Ok((status, fan_count))
     }
 
@@ -652,6 +659,16 @@ impl Service {
         // (and any write that follows) preserves fields we do not manage.
         self.set_baseline(config);
 
+        // The firmware has no verified way to report the mode in effect, so the
+        // daemon can only know what it last applied. When the startup replay
+        // cannot run (replay disabled, or a transport with no write path such as
+        // a driver module that is not bound yet), publish the saved choice
+        // instead of leaving `FanMode`/`PerfMode` empty. When a replay does run,
+        // its actual outcome is the only value that is published.
+        if !config.apply_on_start || !self.transport.writable() {
+            self.seed_modes(config);
+        }
+
         // Capture the shipped curve before the replay can overwrite it. On a
         // fresh boot the EC holds it; once a curve has been written there is no
         // command that brings it back. This is a no-op once captured, and when a
@@ -670,6 +687,30 @@ impl Service {
         let failures = self.replay_saved(config);
         self.applying.store(false, Ordering::SeqCst);
         failures
+    }
+
+    /// Publish the modes saved in `config` as the last known state.
+    ///
+    /// Only values the protocol understands are adopted; an unknown value in a
+    /// hand-edited file stays unknown instead of being echoed to consumers.
+    fn seed_modes(&self, config: &config::Config) {
+        let fan = config
+            .fan_mode
+            .filter(|value| fan_mode_name(*value).is_some());
+        let perf = config
+            .perf_mode
+            .filter(|value| perf_mode_name(*value).is_some());
+        if fan.is_none() && perf.is_none() {
+            return;
+        }
+
+        let mut state = self.state.lock().unwrap();
+        if fan.is_some() {
+            state.fan_mode = fan;
+        }
+        if perf.is_some() {
+            state.perf_mode = perf;
+        }
     }
 
     /// The actual replay, with persistence suppressed by the caller.

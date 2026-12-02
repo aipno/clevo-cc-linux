@@ -20,6 +20,15 @@ Item {
         return list.length > 0 ? list[0] : null;
     }
     readonly property var gpuNames: root.usage.gpu_names || []
+    readonly property var gpuInfo: root.usage.gpu || ({})
+    readonly property bool gpuInfoAvailable: Boolean(root.gpuInfo.available)
+    readonly property var integratedGpu: root.usage.integrated_gpu || ({})
+    readonly property bool integratedGpuAvailable: Boolean(root.integratedGpu.available)
+    readonly property string gpuInfoName: {
+        if (root.gpuInfo.name && root.gpuInfo.name !== "") return root.gpuInfo.name;
+        if (root.gpuNames.length > 0) return root.gpuNames[root.gpuNames.length - 1];
+        return root.s["hardware.gpu"];
+    }
     readonly property bool controlsEnabled: Boolean(backend.data.writable) && !backend.busy
     readonly property bool brightnessWritable: Boolean(root.backlight.available && root.backlight.writable)
     readonly property bool volumeWritable: Boolean(root.volume.available && root.volume.writable)
@@ -39,6 +48,15 @@ Item {
     function sizeText(gb) {
         if (!gb || gb <= 0) return "";
         return (gb >= 100 ? Math.round(gb) : Math.round(gb * 10) / 10) + " GB";
+    }
+
+    function gpuInfoMeta() {
+        var parts = [];
+        if (root.gpuInfo.driver && root.gpuInfo.driver !== "")
+            parts.push(root.s["gpuInfo.driver"] + " " + root.gpuInfo.driver);
+        if (root.gpuInfo.pstate && root.gpuInfo.pstate !== "")
+            parts.push(root.gpuInfo.pstate);
+        return parts.join(" · ");
     }
 
     function syncValues() {
@@ -132,6 +150,7 @@ Item {
 
                         Label { text: root.s["performance.title"] }
                         ComboBox {
+                            id: perfCombo
                             Layout.fillWidth: true
                             enabled: root.controlsEnabled
                             model: [
@@ -140,8 +159,16 @@ Item {
                                 root.s["performance.performance"],
                                 root.s["performance.entertainment"]
                             ]
-                            currentIndex: backend.data.perfMode >= 0 && backend.data.perfMode < 4
-                                          ? backend.data.perfMode : -1
+                            // A Binding object survives the internal assignment a
+                            // ComboBox makes on selection; a `currentIndex:`
+                            // binding would be destroyed there and the control
+                            // would stop following the daemon's value.
+                            Binding {
+                                target: perfCombo
+                                property: "currentIndex"
+                                value: backend.data.perfMode >= 0 && backend.data.perfMode < 4
+                                       ? backend.data.perfMode : -1
+                            }
                             onActivated: function(index) {
                                 backend.setPerfMode(["quiet", "pwrsaving", "performance", "entertainment"][index]);
                             }
@@ -149,6 +176,7 @@ Item {
 
                         Label { text: root.s["fanMode.title"] }
                         ComboBox {
+                            id: fanCombo
                             Layout.fillWidth: true
                             enabled: root.controlsEnabled
                             model: [
@@ -158,7 +186,11 @@ Item {
                                 root.s["fanMode.max"],
                                 root.s["fanMode.customize"]
                             ]
-                            currentIndex: root.fanModeIndex()
+                            Binding {
+                                target: fanCombo
+                                property: "currentIndex"
+                                value: root.fanModeIndex()
+                            }
                             onActivated: function(index) {
                                 backend.setFanMode(["auto", "quiet", "maxq", "max", "custom"][index]);
                             }
@@ -221,40 +253,174 @@ Item {
                     anchors.fill: parent
                     spacing: 8
 
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.gpuInfoName
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            visible: text !== ""
+                            text: root.gpuInfoMeta()
+                            opacity: 0.6
+                        }
+                    }
+
                     Label {
                         Layout.fillWidth: true
-                        visible: root.usage.gpu_percent === null || root.usage.gpu_percent === undefined
+                        visible: !root.gpuInfoAvailable
                         text: root.s["gpuInfo.unavailable"]
                         opacity: 0.7
                     }
 
                     RowLayout {
-                        visible: root.usage.gpu_percent !== null && root.usage.gpu_percent !== undefined
-                        Label { text: root.s["gpuInfo.util"] }
+                        Layout.fillWidth: true
+                        visible: root.gpuInfoAvailable
+                                 && root.gpuInfo.percent !== null
+                                 && root.gpuInfo.percent !== undefined
+
+                        Label {
+                            Layout.preferredWidth: 80
+                            text: root.s["gpuInfo.util"]
+                        }
                         ProgressBar {
                             Layout.fillWidth: true
                             from: 0
                             to: 100
-                            value: root.usage.gpu_percent || 0
+                            value: root.gpuInfo.percent || 0
                         }
-                        Label { text: Math.round(root.usage.gpu_percent || 0) + " %" }
+                        Label {
+                            Layout.preferredWidth: 56
+                            horizontalAlignment: Text.AlignRight
+                            text: Math.round(root.gpuInfo.percent || 0) + " %"
+                        }
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
+                        visible: root.gpuInfoAvailable && root.gpuInfo.memory_total_mb > 0
+
+                        Label {
+                            Layout.preferredWidth: 80
+                            text: root.s["gpuInfo.memory"]
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            from: 0
+                            to: 100
+                            value: root.gpuInfo.memory_percent || 0
+                        }
+                        Label {
+                            Layout.preferredWidth: 160
+                            horizontalAlignment: Text.AlignRight
+                            text: Utils.formatInt(root.gpuInfo.memory_used_mb || 0) + " / "
+                                  + Utils.formatInt(root.gpuInfo.memory_total_mb || 0) + " MiB"
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: root.gpuInfoAvailable
 
                         Label {
                             Layout.fillWidth: true
                             text: root.s["gpuInfo.clock"] + ": "
-                                  + (root.usage.gpu_freq_mhz === null || root.usage.gpu_freq_mhz === undefined
+                                  + (root.gpuInfo.clock_mhz === null
+                                     || root.gpuInfo.clock_mhz === undefined
                                      ? root.s["hardware.na"]
-                                     : Utils.formatInt(root.usage.gpu_freq_mhz) + " MHz")
+                                     : Utils.formatInt(root.gpuInfo.clock_mhz) + " MHz"
+                                       + (root.gpuInfo.max_clock_mhz !== null
+                                          && root.gpuInfo.max_clock_mhz !== undefined
+                                          ? " / " + Utils.formatInt(root.gpuInfo.max_clock_mhz) + " MHz"
+                                          : ""))
                         }
 
                         Label {
                             text: root.s["gpuInfo.temp"] + ": "
-                                  + (root.usage.gpu_temp_c === null || root.usage.gpu_temp_c === undefined
-                                     ? root.s["hardware.na"] : root.usage.gpu_temp_c + " °C")
+                                  + (root.gpuInfo.temp_c === null
+                                     || root.gpuInfo.temp_c === undefined
+                                     ? root.s["hardware.na"] : root.gpuInfo.temp_c + " °C")
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: root.gpuInfoAvailable
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.s["gpuInfo.memoryClock"] + ": "
+                                  + (root.gpuInfo.memory_clock_mhz === null
+                                     || root.gpuInfo.memory_clock_mhz === undefined
+                                     ? root.s["hardware.na"]
+                                     : Utils.formatInt(root.gpuInfo.memory_clock_mhz) + " MHz")
+                        }
+
+                        Label {
+                            text: root.s["gpuInfo.power"] + ": "
+                                  + (root.gpuInfo.power_w === null
+                                     || root.gpuInfo.power_w === undefined
+                                     ? root.s["hardware.na"]
+                                     : Number(root.gpuInfo.power_w).toFixed(1) + " W"
+                                       + (root.gpuInfo.power_limit_w !== null
+                                          && root.gpuInfo.power_limit_w !== undefined
+                                          ? " / " + Math.round(root.gpuInfo.power_limit_w) + " W"
+                                          : ""))
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        visible: root.integratedGpuAvailable
+                        text: root.s["gpuInfo.integrated"]
+                              + (root.integratedGpu.name && root.integratedGpu.name !== ""
+                                 ? " · " + root.integratedGpu.name : "")
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: root.integratedGpuAvailable
+                                 && root.integratedGpu.percent !== null
+                                 && root.integratedGpu.percent !== undefined
+
+                        Label {
+                            Layout.preferredWidth: 80
+                            text: root.s["gpuInfo.util"]
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            from: 0
+                            to: 100
+                            value: root.integratedGpu.percent || 0
+                        }
+                        Label {
+                            Layout.preferredWidth: 56
+                            horizontalAlignment: Text.AlignRight
+                            text: Math.round(root.integratedGpu.percent || 0) + " %"
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: root.integratedGpuAvailable
+                                 && root.integratedGpu.clock_mhz !== null
+                                 && root.integratedGpu.clock_mhz !== undefined
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.s["gpuInfo.clock"] + ": "
+                                  + Utils.formatInt(root.integratedGpu.clock_mhz) + " MHz"
+                                  + (root.integratedGpu.max_clock_mhz !== null
+                                     && root.integratedGpu.max_clock_mhz !== undefined
+                                     ? " / " + Utils.formatInt(root.integratedGpu.max_clock_mhz) + " MHz"
+                                     : "")
                         }
                     }
                 }

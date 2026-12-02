@@ -62,6 +62,7 @@ public slots:
     void notImplemented(const QString &feature);
     void refreshAutostart();
     void setAutostart(bool enabled);
+    void setActivePage(const QString &page);
     void hideToTray();
     void showWindow();
     void quitApp();
@@ -99,6 +100,7 @@ private:
     void updateTrayMenu(bool force = false);
     void onTrayActivated(int reason);
     void updateWindowTitle();
+    void updateTelemetryState();
     QIcon appIcon() const;
     void refreshAppIcon();
 
@@ -114,6 +116,8 @@ private:
     DaemonWorker *m_worker = nullptr;
 
     QQuickWindow *m_window = nullptr;
+    QString m_active_page = QStringLiteral("overview");
+    bool m_window_visible = true;
     QSystemTrayIcon *m_tray = nullptr;
     QMenu *m_tray_menu = nullptr;
     bool m_tray_available = false;

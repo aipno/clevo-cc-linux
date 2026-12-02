@@ -257,6 +257,17 @@ async fn daemon_serves_properties_and_methods() {
     // Curve writability is advertised alongside the general write flag.
     let curve_writable: bool = proxy.get_property("CurveWritable").await.unwrap();
     assert!(curve_writable);
+
+    // The UI fetches all of the above in one round trip.
+    let snapshot: String = proxy.call("GetSnapshot", &()).await.unwrap();
+    let snapshot: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["fanMode"], 1);
+    assert_eq!(snapshot["perfMode"], 2);
+    assert_eq!(snapshot["cpuRpm"], 4667);
+    assert_eq!(snapshot["fanCount"], 2);
+    assert_eq!(snapshot["curve"]["fan_count"], 2);
+    assert!(snapshot["keyboard"].is_object());
+    assert!(snapshot["power"].is_object());
 }
 
 #[tokio::test]

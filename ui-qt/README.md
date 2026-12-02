@@ -44,13 +44,31 @@ cmake --build build -j
 
 | 页面 | 内容 |
 |---|---|
-| 系统 | CPU/GPU 型号与占用、性能/风扇模式、内存与硬盘、风扇转速、屏幕亮度/音量 |
+| 系统 | CPU/GPU 型号与占用、GPU 显存/频率/温度/功耗、核显利用率与频率、性能/风扇模式、内存与硬盘、风扇转速、屏幕亮度/音量 |
 | 风扇 | 风扇模式（Auto / Quiet / MaxQ / Max / Customize）、自定义四段曲线（可拖拽两个端点、保存 / 还原配置 / 还原默认）、转速 |
 | LED 键盘 | 模式、亮度、系统取色对话框、单区或多区颜色；显示固件与后端信息 |
 | 电源与电池 | 外接电源、桌面电源模式、电池电量/健康度/循环次数、标准阈值和 FlexiCharger 原生档位 |
 
 顶栏是原生标签页，右侧提供刷新、中英文切换和设置。底部状态栏显示守护进程状态、
 数据新鲜度和错误信息。
+
+固件没有可靠的当前模式查询，性能/风扇模式选择框显示 daemon 已知的最近一次值
+（启动时来自已保存配置），无法确定时保持空白。选择框使用 `Binding` 跟随 daemon
+数据，写入失败后不会停留在一个未生效的选项上。
+
+GPU 详细指标优先读取 `nvidia-smi`；没有 NVIDIA 驱动时回退到 sysfs 和 daemon 上报的
+EC 温度。
+
+`nvidia-smi` 可用时，卡片下面额外列一行核显（笔记本面板所接的 Intel/AMD GPU），
+名字按 sysfs 的 PCI 槽位匹配 `lspci`。Intel 核显没有非特权的占用计数器，利用率用
+`rc6_residency_ms` 的两次采样差推算（`100 - RC6 时间/间隔`）；AMD 核显直接读
+`gpu_busy_percent`。没有 `nvidia-smi` 时只有一张卡，不再重复列核显。
+
+屏幕亮度优先通过 KDE/PowerDevil 的 D-Bus 接口读写（`org.kde.ScreenBrightness`，
+旧版 Plasma 回退到 `org.kde.Solid.PowerManagement.Actions.BrightnessControl`）。
+这样面板显示、托盘滑块、亮度键、“闲置变暗”和睡眠唤醒用的是同一份亮度值，
+不会被 KWin 在唤醒或变暗还原时用旧值覆盖；KDE 不可用时才回退到
+`brightnessctl` / sysfs 直写。
 
 ## 设置
 

@@ -93,7 +93,19 @@ DaemonWorker::DaemonWorker(QObject *parent)
     : QThread(parent)
     , m_lastPower(parsing::parsePower(QJsonValue()))
     , m_lastKeyboard(parsing::parseKeyboard(QJsonValue()))
+    , m_lastUsage(parsing::emptyUsage())
 {
+}
+
+void DaemonWorker::setUiState(bool windowVisible, bool overviewVisible)
+{
+    QMutexLocker locker(&m_mutex);
+    const bool telemetry = windowVisible && overviewVisible;
+    if (telemetry && !m_telemetryEnabled)
+        m_forceUsage = true;
+    m_foreground = windowVisible;
+    m_telemetryEnabled = telemetry;
+    m_wait.wakeAll();
 }
 
 void DaemonWorker::enqueue(const QString &action, const QString &method, const QVariantList &args)
@@ -119,8 +131,12 @@ void DaemonWorker::run()
         QList<Command> commands;
         {
             QMutexLocker locker(&m_mutex);
-            if (m_commands.isEmpty() && !m_stopping)
-                m_wait.wait(&m_mutex, 2000);
+            if (m_commands.isEmpty() && !m_stopping) {
+                // A background (tray) window does not need 2 s updates. The
+                // daemon keeps polling hardware; the UI catches up when shown.
+                const unsigned long interval = m_foreground ? 2000UL : 10000UL;
+                m_wait.wait(&m_mutex, interval);
+            }
             commands.swap(m_commands);
             if (m_stopping && commands.isEmpty())
                 break;
@@ -224,7 +240,7 @@ QVariantMap DaemonWorker::baseSnapshot() const
     data.insert(QStringLiteral("keyboard"), m_lastKeyboard);
     data.insert(QStringLiteral("power"), m_lastPower);
     data.insert(QStringLiteral("capabilities"), m_lastCapabilities);
-    data.insert(QStringLiteral("usage"), parsing::emptyUsage());
+    data.insert(QStringLiteral("usage"), m_lastUsage);
     QVariantList cpuHistory;
     for (int value : m_cpuHistory)
         cpuHistory.append(value);
@@ -240,6 +256,23 @@ QVariantMap DaemonWorker::baseSnapshot() const
 
 void DaemonWorker::perform(const Command &command)
 {
+    // Brightness and volume are host-session operations, not daemon calls. Run
+    // them on this worker thread too: the KDE D-Bus fallback and the external
+    // brightness/audio tools can each take up to their timeout, and doing that
+    // on the GUI thread would freeze the slider release.
+    if (command.action == QLatin1String("screenBrightness")
+        || command.action == QLatin1String("outputVolume")) {
+        const int value = command.args.value(0).toInt();
+        const bool ok = command.action == QLatin1String("screenBrightness")
+                            ? hardware::setBacklight(value)
+                            : hardware::setVolume(value);
+        const QString key = command.action == QLatin1String("screenBrightness")
+                                ? QStringLiteral("error.backlight")
+                                : QStringLiteral("error.volume");
+        emit writeFinished(command.action, ok, ok ? QString() : key, QString());
+        return;
+    }
+
     try {
         if (!connectDaemon()) {
             emit writeFinished(command.action, false, QStringLiteral("error.daemon"), QString());
@@ -280,6 +313,31 @@ void DaemonWorker::safePublish()
     }
 }
 
+QVariantMap DaemonWorker::snapshotFromProperties()
+{
+    // Compatibility path for a daemon from before GetSnapshot existed.
+    QVariantMap snapshot;
+    snapshot.insert(QStringLiteral("fanMode"), property(QStringLiteral("FanMode"), 255));
+    snapshot.insert(QStringLiteral("perfMode"), property(QStringLiteral("PerfMode"), 255));
+    snapshot.insert(QStringLiteral("writable"), property(QStringLiteral("Writable"), false));
+    snapshot.insert(QStringLiteral("curveWritable"),
+                    property(QStringLiteral("CurveWritable"), false));
+    snapshot.insert(QStringLiteral("fanFreshness"),
+                    property(QStringLiteral("FanFreshness"), QStringLiteral("unknown")));
+    snapshot.insert(QStringLiteral("cpuRpm"), property(QStringLiteral("CpuRpm"), 0));
+    snapshot.insert(QStringLiteral("gpuRpm"), property(QStringLiteral("GpuRpm"), 0));
+    snapshot.insert(QStringLiteral("cpuTempC"), property(QStringLiteral("CpuTempC")));
+    snapshot.insert(QStringLiteral("gpuTempC"), property(QStringLiteral("GpuTempC")));
+    snapshot.insert(QStringLiteral("fanCount"), property(QStringLiteral("FanCount"), 0));
+    snapshot.insert(QStringLiteral("curve"), property(QStringLiteral("FanCurve"), QString()));
+    snapshot.insert(QStringLiteral("factoryCurve"),
+                    property(QStringLiteral("FactoryCurve"), QString()));
+    snapshot.insert(QStringLiteral("keyboard"),
+                    property(QStringLiteral("KeyboardState"), QString()));
+    snapshot.insert(QStringLiteral("power"), jsonValue(QStringLiteral("GetPower")));
+    return snapshot;
+}
+
 void DaemonWorker::publish()
 {
     QVariantMap data = baseSnapshot();
@@ -291,14 +349,24 @@ void DaemonWorker::publish()
     ++m_cycle;
 
     QStringList errors;
-    QString powerError;
+    QVariantMap snapshot;
     try {
-        m_lastPower =
-            parsing::parsePower(QJsonValue::fromVariant(jsonValue(QStringLiteral("GetPower"))));
+        snapshot = jsonValue(QStringLiteral("GetSnapshot")).toMap();
+        if (snapshot.isEmpty())
+            throw WorkerError(QStringLiteral("error.call"), QStringLiteral("empty snapshot"));
     } catch (const WorkerError &error) {
-        powerError = error.detail().isEmpty() ? error.key() : error.detail();
-        errors.append(powerError);
+        try {
+            snapshot = snapshotFromProperties();
+        } catch (const WorkerError &fallbackError) {
+            data.insert(QStringLiteral("errorKey"), fallbackError.key());
+            data.insert(QStringLiteral("errorDetail"), fallbackError.detail());
+            emit snapshotReady(data);
+            return;
+        }
+        Q_UNUSED(error);
     }
+
+    m_lastPower = parsing::parsePower(QJsonValue::fromVariant(snapshot.value(QStringLiteral("power"))));
 
     if (m_cycle == 1 || m_cycle % 15 == 0 || m_lastCapabilities.isEmpty()) {
         try {
@@ -308,8 +376,8 @@ void DaemonWorker::publish()
         }
     }
 
-    std::optional<QVariantMap> curve =
-        parsing::parseCurve(QJsonValue(property(QStringLiteral("FanCurve"), QString()).toString()));
+    std::optional<QVariantMap> curve = parsing::parseCurve(
+        QJsonValue::fromVariant(snapshot.value(QStringLiteral("curve"))));
     if (!curve || m_forcedCurve) {
         try {
             curve =
@@ -323,13 +391,16 @@ void DaemonWorker::publish()
         m_lastCurve = curve;
 
     const std::optional<QVariantMap> factory = parsing::parseCurve(
-        QJsonValue(property(QStringLiteral("FactoryCurve"), QString()).toString()));
+        QJsonValue::fromVariant(snapshot.value(QStringLiteral("factoryCurve"))));
     if (factory)
         m_lastFactory = factory;
 
-    QVariantMap keyboard = parsing::parseKeyboard(
-        QJsonValue(property(QStringLiteral("KeyboardState"), QString()).toString()));
-    if (!keyboard.value(QStringLiteral("available")).toBool()
+    const QVariant keyboardValue = snapshot.value(QStringLiteral("keyboard"));
+    QVariantMap keyboard = parsing::parseKeyboard(QJsonValue::fromVariant(keyboardValue));
+    // GetSnapshot already embeds the keyboard state (including "unavailable"),
+    // so only the legacy property fallback needs the extra method call.
+    if (keyboardValue.typeId() != QMetaType::QVariantMap
+        && !keyboard.value(QStringLiteral("available")).toBool()
         && keyboard.value(QStringLiteral("keys")).toList().isEmpty()) {
         try {
             keyboard = parsing::parseKeyboard(
@@ -340,18 +411,32 @@ void DaemonWorker::publish()
     }
     m_lastKeyboard = keyboard;
 
-    const int fanMode = variantInt(property(QStringLiteral("FanMode"), 255), 255);
-    const int perfMode = variantInt(property(QStringLiteral("PerfMode"), 255), 255);
-    const int cpuRpm = variantInt(property(QStringLiteral("CpuRpm"), 0), 0);
-    const int gpuRpm = variantInt(property(QStringLiteral("GpuRpm"), 0), 0);
-    const int cpuTempRaw = variantInt(property(QStringLiteral("CpuTempC"), 0), 0);
-    const int gpuTempRaw = variantInt(property(QStringLiteral("GpuTempC"), 0), 0);
+    const int fanMode = variantInt(snapshot.value(QStringLiteral("fanMode")), 255);
+    const int perfMode = variantInt(snapshot.value(QStringLiteral("perfMode")), 255);
+    const int cpuRpm = variantInt(snapshot.value(QStringLiteral("cpuRpm")), 0);
+    const int gpuRpm = variantInt(snapshot.value(QStringLiteral("gpuRpm")), 0);
+    const int cpuTempRaw = variantInt(snapshot.value(QStringLiteral("cpuTempC")), 0);
+    const int gpuTempRaw = variantInt(snapshot.value(QStringLiteral("gpuTempC")), 0);
     const std::optional<int> cpuTemp = cpuTempRaw > 0 ? std::optional<int>(cpuTempRaw) : std::nullopt;
     const std::optional<int> gpuTemp = gpuTempRaw > 0 ? std::optional<int>(gpuTempRaw) : std::nullopt;
-    const int fanCount = variantInt(property(QStringLiteral("FanCount"), 0), 0);
+    const int fanCount = variantInt(snapshot.value(QStringLiteral("fanCount")), 0);
 
-    auto [usage, previous] = hardware::readUsage(m_previousCpu, cpuTemp, gpuTemp, fanCount >= 2);
-    m_previousCpu = previous;
+    bool telemetry = false;
+    bool forceUsage = false;
+    {
+        QMutexLocker locker(&m_mutex);
+        telemetry = m_telemetryEnabled;
+        forceUsage = m_forceUsage;
+        m_forceUsage = false;
+    }
+    if (telemetry) {
+        if (forceUsage)
+            m_previousCpu.reset();
+        auto [usage, previous] =
+            hardware::readUsage(m_previousCpu, cpuTemp, gpuTemp, fanCount >= 2);
+        m_previousCpu = previous;
+        m_lastUsage = usage;
+    }
 
     m_cpuHistory.append(cpuRpm);
     while (m_cpuHistory.size() > 60)
@@ -368,12 +453,12 @@ void DaemonWorker::publish()
         gpuHistory.append(value);
 
     const QString freshness =
-        property(QStringLiteral("FanFreshness"), QStringLiteral("unknown")).toString();
+        snapshot.value(QStringLiteral("fanFreshness"), QStringLiteral("unknown")).toString();
     data.insert(QStringLiteral("daemonOk"), true);
     data.insert(QStringLiteral("freshness"), freshness);
-    data.insert(QStringLiteral("writable"), property(QStringLiteral("Writable"), false).toBool());
+    data.insert(QStringLiteral("writable"), snapshot.value(QStringLiteral("writable"), false).toBool());
     data.insert(QStringLiteral("curveWritable"),
-                property(QStringLiteral("CurveWritable"), false).toBool());
+                snapshot.value(QStringLiteral("curveWritable"), false).toBool());
     data.insert(QStringLiteral("fanCount"), fanCount);
     data.insert(QStringLiteral("fanMode"), fanMode);
     data.insert(QStringLiteral("fanModeName"), fanModeName(fanMode));
@@ -390,10 +475,9 @@ void DaemonWorker::publish()
     data.insert(QStringLiteral("keyboard"), m_lastKeyboard);
     data.insert(QStringLiteral("power"), m_lastPower);
     data.insert(QStringLiteral("capabilities"), m_lastCapabilities);
-    data.insert(QStringLiteral("usage"), usage);
+    data.insert(QStringLiteral("usage"), m_lastUsage);
     data.insert(QStringLiteral("cpuHistory"), cpuHistory);
     data.insert(QStringLiteral("gpuHistory"), gpuHistory);
-    data.insert(QStringLiteral("powerError"), powerError);
     if (!errors.isEmpty()) {
         const QStringList firstErrors = errors.mid(0, 3);
         data.insert(QStringLiteral("warning"), firstErrors.join(QStringLiteral("; ")));

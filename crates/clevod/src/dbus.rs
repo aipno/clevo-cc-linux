@@ -9,13 +9,14 @@
 //! ```text
 //! /org/clevo/CC
 //!   properties: FanMode, PerfMode, Writable, FanFreshness, CpuRpm, GpuRpm,
-//!               CpuTempRaw, GpuTempRaw, CpuDuty, GpuDuty, FanCount,
-//!               KeyboardAvailable, KeyboardFirmwareType, KeyboardState
+//!               CpuTempC, GpuTempC, FanCount, FanCurve, CurveWritable,
+//!               FactoryCurve, KeyboardAvailable, KeyboardFirmwareType,
+//!               KeyboardState
 //!   methods:    SetFanMode(s) -> u8     (PolicyKit)
 //!               SetPerfMode(s) -> u8    (PolicyKit)
 //!               SetKeyboardMode(s), SetKeyboardBrightness(y),
 //!               SetKeyboardZone(s,yyy), SetKeyboardKey(yyyyy) (PolicyKit)
-//!               GetCurve() -> s
+//!               GetCurve() -> s, GetPower() -> s, GetSnapshot() -> s
 //!               Poll()
 //!   signals:    FanChanged(u, u)  Error(s)
 //! ```
@@ -157,6 +158,67 @@ impl CcDaemon {
     async fn get_power(&self) -> zbus::fdo::Result<String> {
         serde_json::to_string(&self.service.power_snapshot())
             .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    /// Return everything the desktop UI needs in one JSON document.
+    ///
+    /// The UI used to read a dozen individual properties (each a synchronous
+    /// D-Bus round trip) plus `GetPower` on every refresh. This method keeps the
+    /// same wire data but gives consumers one consistent snapshot. The older
+    /// properties remain available for the CLI and third-party clients.
+    async fn get_snapshot(&self) -> zbus::fdo::Result<String> {
+        let (
+            fan_mode,
+            perf_mode,
+            freshness,
+            cpu_rpm,
+            gpu_rpm,
+            cpu_temp,
+            gpu_temp,
+            fan_count,
+            curve,
+        ) = {
+            let state = self.service.state();
+            let state = state.lock().unwrap();
+            (
+                state.fan_mode,
+                state.perf_mode,
+                freshness_str(state.fan.freshness),
+                state.fan.cpu.rpm,
+                state.fan.gpu1.rpm,
+                state.fan.cpu.temp_c,
+                state.fan.gpu1.temp_c,
+                state.curve.map(|curve| curve.fan_count).unwrap_or(0),
+                state.curve.map(|curve| curve_value(&curve)),
+            )
+        };
+        let factory = self
+            .service
+            .factory_curve()
+            .map(|curve| fan_curve_value(&curve));
+        let keyboard = keyboard_value(
+            self.service.keyboard_snapshot(),
+            self.service.keyboard_firmware_type(),
+        );
+        let power =
+            serde_json::to_value(self.service.power_snapshot()).unwrap_or(serde_json::Value::Null);
+        Ok(serde_json::json!({
+            "fanMode": fan_mode,
+            "perfMode": perf_mode,
+            "writable": self.service.writable(),
+            "curveWritable": self.service.writable(),
+            "fanFreshness": freshness,
+            "cpuRpm": cpu_rpm,
+            "gpuRpm": gpu_rpm,
+            "cpuTempC": cpu_temp,
+            "gpuTempC": gpu_temp,
+            "fanCount": fan_count,
+            "curve": curve,
+            "factoryCurve": factory,
+            "keyboard": keyboard,
+            "power": power,
+        })
+        .to_string())
     }
 
     /// Set and verify battery thresholds. 255 preserves the start threshold.
@@ -415,13 +477,13 @@ impl CcDaemon {
         ))
     }
 
-    /// Current fan mode value (`121/1`), or `255` if never set this session.
+    /// Current fan mode value (`121/1`), or `255` when unknown.
     #[zbus(property)]
     fn fan_mode(&self) -> u8 {
         self.service.state().lock().unwrap().fan_mode.unwrap_or(255)
     }
 
-    /// Current performance mode value (`121/25`), or `255` if never set.
+    /// Current performance mode value (`121/25`), or `255` when unknown.
     #[zbus(property)]
     fn perf_mode(&self) -> u8 {
         self.service
@@ -561,24 +623,35 @@ fn freshness_str(freshness: crate::state::Freshness) -> String {
     .to_string()
 }
 
+fn curve_points(points: &[clevo_proto::FanPoint; 4]) -> Vec<serde_json::Value> {
+    points
+        .iter()
+        .map(|point| serde_json::json!([point.temp, point.duty_pct]))
+        .collect()
+}
+
+fn curve_value(info: &clevo_proto::FanCurveInfo) -> serde_json::Value {
+    serde_json::json!({
+        "fan_count": info.fan_count,
+        "init_mode": info.init_mode,
+        "kb_type": info.kb_type,
+        "cpu": curve_points(&info.curve.cpu),
+        "gpu1": curve_points(&info.curve.gpu1),
+        "gpu2": curve_points(&info.curve.gpu2),
+    })
+}
+
+fn fan_curve_value(curve: &clevo_proto::FanCurve) -> serde_json::Value {
+    serde_json::json!({
+        "cpu": curve_points(&curve.cpu),
+        "gpu1": curve_points(&curve.gpu1),
+        "gpu2": curve_points(&curve.gpu2),
+    })
+}
+
 /// Render a [`clevo_proto::FanCurveInfo`] as JSON.
 pub fn curve_to_json(info: &clevo_proto::FanCurveInfo) -> String {
-    let points = |curve: &[clevo_proto::FanPoint; 4]| {
-        curve
-            .iter()
-            .map(|p| format!("[{},{}]", p.temp, p.duty_pct))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    format!(
-        "{{\"fan_count\":{},\"init_mode\":{},\"kb_type\":{},\"cpu\":[{}],\"gpu1\":[{}],\"gpu2\":[{}]}}",
-        info.fan_count,
-        info.init_mode,
-        info.kb_type,
-        points(&info.curve.cpu),
-        points(&info.curve.gpu1),
-        points(&info.curve.gpu2),
-    )
+    curve_value(info).to_string()
 }
 
 /// Render a bare [`clevo_proto::FanCurve`] as JSON (the three point arrays,
@@ -587,25 +660,13 @@ pub fn curve_to_json(info: &clevo_proto::FanCurveInfo) -> String {
 /// Used for the captured factory curve, which is stored without `fan_count` /
 /// `kb_type`; the UI's parser fills those in from the live curve.
 pub fn fan_curve_to_json(curve: &clevo_proto::FanCurve) -> String {
-    let points = |points: &[clevo_proto::FanPoint; 4]| {
-        points
-            .iter()
-            .map(|p| format!("[{},{}]", p.temp, p.duty_pct))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    format!(
-        "{{\"cpu\":[{}],\"gpu1\":[{}],\"gpu2\":[{}]}}",
-        points(&curve.cpu),
-        points(&curve.gpu1),
-        points(&curve.gpu2),
-    )
+    fan_curve_value(curve).to_string()
 }
 
-fn keyboard_to_json(
+fn keyboard_value(
     snapshot: Option<clevo_transport::KeyboardSnapshot>,
     firmware_type: Option<u8>,
-) -> String {
+) -> serde_json::Value {
     let Some(snapshot) = snapshot else {
         let reason = if firmware_type.is_some() {
             "firmware capability is advertised, but no verified Linux keyboard write transport was found"
@@ -621,8 +682,7 @@ fn keyboard_to_json(
             "mode": "off",
             "brightness": 0,
             "keys": [],
-        })
-        .to_string();
+        });
     };
     let keys = snapshot
         .keys
@@ -652,7 +712,13 @@ fn keyboard_to_json(
         "brightness": snapshot.brightness,
         "keys": keys,
     })
-    .to_string()
+}
+
+fn keyboard_to_json(
+    snapshot: Option<clevo_transport::KeyboardSnapshot>,
+    firmware_type: Option<u8>,
+) -> String {
+    keyboard_value(snapshot, firmware_type).to_string()
 }
 
 #[cfg(test)]

@@ -145,9 +145,15 @@ pub struct DaemonState {
     /// curve read from the EC, while this value is the curve the user asked
     /// the daemon to remember across restarts.
     pub saved_curve: Option<clevo_proto::FanCurve>,
-    /// Last fan mode written by the daemon (`121/1`).
+    /// Last fan mode known to the daemon (`121/1`).
+    ///
+    /// Set after a successful write, adopted from the driver, or seeded from
+    /// the saved config when no replay could run. `None` means unknown.
     pub fan_mode: Option<u8>,
-    /// Last performance mode written by the daemon (`121/25`).
+    /// Last performance mode known to the daemon (`121/25`).
+    ///
+    /// Set after a successful write, adopted from the driver, or seeded from
+    /// the saved config when no replay could run. `None` means unknown.
     pub perf_mode: Option<u8>,
 }
 

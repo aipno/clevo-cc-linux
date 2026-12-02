@@ -32,10 +32,12 @@ ApplicationWindow {
         // handler, so derive the tab index from the page name directly.
         var index = pageNames.indexOf(currentPage);
         if (index >= 0 && tabs.currentIndex !== index) tabs.currentIndex = index;
+        backend.setActivePage(currentPage);
     }
 
     Component.onCompleted: {
         tabs.currentIndex = pageIndex;
+        backend.setActivePage(currentPage);
         if (backend.startHidden) hide();
     }
 

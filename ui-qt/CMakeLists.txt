@@ -68,7 +68,7 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../packaging/desktop/org.clevo.cc.ui.
 
 include(CTest)
 if(BUILD_TESTING)
-    find_package(Qt6 6.2 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.2 REQUIRED COMPONENTS Test DBus)
 
     qt_add_executable(clevo-cc-ui-tests
         tests/tst_logic.cpp
@@ -80,7 +80,7 @@ if(BUILD_TESTING)
         src/parsing.h
     )
     target_include_directories(clevo-cc-ui-tests PRIVATE src)
-    target_link_libraries(clevo-cc-ui-tests PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(clevo-cc-ui-tests PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
     qt_add_resources(clevo-cc-ui-tests "test_ui"
         PREFIX "/"
         BASE "${CMAKE_CURRENT_SOURCE_DIR}"

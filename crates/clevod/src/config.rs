@@ -107,9 +107,9 @@ impl KeyboardConfig {
     /// Convert the successful in-memory writes into a compact TOML value.
     pub fn from_snapshot(snapshot: &KeyboardSnapshot) -> Self {
         let mut keys = Vec::new();
-        for row in 0..KEYBOARD_ROWS {
-            for col in 0..KEYBOARD_COLS {
-                let color = snapshot.keys[row][col];
+        for (row, colors) in snapshot.keys.iter().enumerate().take(KEYBOARD_ROWS) {
+            for (col, color) in colors.iter().enumerate().take(KEYBOARD_COLS) {
+                let color = *color;
                 if color != Color::default() {
                     keys.push(KeyboardKeyWire {
                         row: row as u8,

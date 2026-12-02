@@ -288,32 +288,25 @@ static int clevo_cc_dsm_buffer(struct clevo_cc *cc, u32 function, u8 *out,
 static int clevo_cc_dsm_payload(struct clevo_cc *cc, u32 function, const u8 *in,
 				u8 *out, size_t out_cap, size_t *out_len)
 {
+	/* The ACPI call is synchronous: stack storage is valid for its duration
+	 * and avoids two allocations on every fan-status or curve read. */
+	u8 payload[CLEVO_PAYLOAD_LEN] = { 0 };
+	union acpi_object element;
 	union acpi_object pkg;
-	u8 *payload;
-	int err;
 
-	payload = kzalloc(CLEVO_PAYLOAD_LEN, GFP_KERNEL);
-	if (!payload)
-		return -ENOMEM;
 	if (in)
 		memcpy(payload, in, CLEVO_PAYLOAD_LEN);
 
+	element.buffer.type = ACPI_TYPE_BUFFER;
+	element.buffer.length = CLEVO_PAYLOAD_LEN;
+	element.buffer.pointer = payload;
+
 	pkg.type = ACPI_TYPE_PACKAGE;
 	pkg.package.count = 1;
-	pkg.package.elements = kcalloc(1, sizeof(union acpi_object), GFP_KERNEL);
-	if (!pkg.package.elements) {
-		kfree(payload);
-		return -ENOMEM;
-	}
-	pkg.package.elements[0].type = ACPI_TYPE_BUFFER;
-	pkg.package.elements[0].buffer.length = CLEVO_PAYLOAD_LEN;
-	pkg.package.elements[0].buffer.pointer = payload;
+	pkg.package.elements = &element;
 
-	err = clevo_cc_dsm_call(cc, function, &pkg, out, out_cap, out_len, NULL);
-
-	kfree(pkg.package.elements);
-	kfree(payload);
-	return err;
+	return clevo_cc_dsm_call(cc, function, &pkg, out, out_cap, out_len,
+				 NULL);
 }
 
 /*
@@ -327,20 +320,18 @@ static int clevo_cc_dsm_payload(struct clevo_cc *cc, u32 function, const u8 *in,
 static int clevo_cc_dsm_scalar(struct clevo_cc *cc, u32 function, u32 value,
 				       u8 *out, size_t out_cap, size_t *out_len)
 {
+	union acpi_object element;
 	union acpi_object pkg;
-	int err;
+
+	element.type = ACPI_TYPE_INTEGER;
+	element.integer.value = value;
 
 	pkg.type = ACPI_TYPE_PACKAGE;
 	pkg.package.count = 1;
-	pkg.package.elements = kcalloc(1, sizeof(union acpi_object), GFP_KERNEL);
-	if (!pkg.package.elements)
-		return -ENOMEM;
-	pkg.package.elements[0].type = ACPI_TYPE_INTEGER;
-	pkg.package.elements[0].integer.value = value;
+	pkg.package.elements = &element;
 
-	err = clevo_cc_dsm_call(cc, function, &pkg, out, out_cap, out_len, NULL);
-	kfree(pkg.package.elements);
-	return err;
+	return clevo_cc_dsm_call(cc, function, &pkg, out, out_cap, out_len,
+				 NULL);
 }
 
 /*

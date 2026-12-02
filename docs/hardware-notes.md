@@ -789,6 +789,15 @@ unchanged rather than pointing `custom` at an empty table. Startup replay does
 not rewrite the file it just read. Saving merges into the config that was
 loaded, so hand-edited fields (`cpu_tdp_class`, `apply_on_start`) survive.
 
+The firmware still has no verified "current mode" query, so the daemon reports
+the last mode it knows. `FanMode`/`PerfMode` are seeded from the saved file when
+a replay cannot run (replay disabled, or the driver transport has no writable
+sysfs contract), and a replay updates them only after the hardware write
+succeeds. `clevod.service` is ordered after `modprobe@clevo-cc.service`, so the
+driver normally exists before that replay. A machine with no saved mode, or one
+whose replay failed while the transport was writable, reports `255`/unknown
+instead of guessing.
+
 Because the EC forgets the curve on power loss, this is what makes a custom
 curve survive a reboot: the daemon re-sends command `14` and then `121/1=6`.
 A daemon-only restart hides the problem (the EC still holds the curve); a full

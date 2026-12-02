@@ -18,6 +18,9 @@ private slots:
     void pactlVolumeParsing();
     void wpctlVolumeParsing();
     void pciNamesAreCleaned();
+    void nvidiaTelemetryParses();
+    void nvidiaTelemetryHandlesMissingFields();
+    void rc6BusyPercentUsesResidencyDelta();
     void powerParsesJsonAndDefaults();
     void i18nKeysMatch();
 };
@@ -113,6 +116,77 @@ void UiLogicTest::pciNamesAreCleaned()
                  "00:02.0 VGA compatible controller: Intel Corporation "
                  "Raptor Lake-P [UHD Graphics] (rev 04)")),
              QStringLiteral("Raptor Lake-P [UHD Graphics]"));
+}
+
+void UiLogicTest::nvidiaTelemetryParses()
+{
+    const auto gpu = hardware::parseNvidiaSmi(QStringLiteral(
+        "NVIDIA GeForce RTX 4060 Laptop GPU, 620.70.06, 12, 1024, 8188, "
+        "210, 405, 3105, 58.44, 1.79, 115.00, P8\n"));
+    QVERIFY(gpu.has_value());
+    QCOMPARE(gpu->name, QStringLiteral("NVIDIA GeForce RTX 4060 Laptop GPU"));
+    QCOMPARE(gpu->driver, QStringLiteral("620.70.06"));
+    QCOMPARE(gpu->pstate, QStringLiteral("P8"));
+    QCOMPARE(gpu->utilization.value_or(-1), 12);
+    QCOMPARE(gpu->memoryUsedMb.value_or(-1), 1024);
+    QCOMPARE(gpu->memoryTotalMb.value_or(-1), 8188);
+    QCOMPARE(gpu->clockMhz.value_or(-1), 210);
+    QCOMPARE(gpu->memoryClockMhz.value_or(-1), 405);
+    QCOMPARE(gpu->maxClockMhz.value_or(-1), 3105);
+    QCOMPARE(gpu->tempC.value_or(-1), 58);
+    QVERIFY(gpu->powerW.has_value());
+    QVERIFY(qAbs(*gpu->powerW - 1.79) < 0.001);
+    QVERIFY(gpu->powerLimitW.has_value());
+    QVERIFY(qAbs(*gpu->powerLimitW - 115.0) < 0.001);
+
+    // GPU names containing commas are quoted by nvidia-smi.
+    const auto quoted = hardware::parseNvidiaSmi(QStringLiteral(
+        "\"NVIDIA GeForce RTX 4090, Laptop GPU\", 620.70.06, 0, 35, 8188, "
+        "210, 405, 3105, 58, 1.79, [N/A], P8\n"));
+    QVERIFY(quoted.has_value());
+    QCOMPARE(quoted->name, QStringLiteral("NVIDIA GeForce RTX 4090, Laptop GPU"));
+    QVERIFY(!quoted->powerLimitW.has_value());
+}
+
+void UiLogicTest::nvidiaTelemetryHandlesMissingFields()
+{
+    const auto gpu = hardware::parseNvidiaSmi(QStringLiteral(
+        "NVIDIA GeForce RTX 4060 Laptop GPU, 620.70.06, [N/A], 35, 8188, "
+        "[N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A]\n"));
+    QVERIFY(gpu.has_value());
+    QVERIFY(!gpu->utilization.has_value());
+    QVERIFY(gpu->memoryUsedMb.has_value());
+    QCOMPARE(*gpu->memoryUsedMb, 35);
+    QVERIFY(!gpu->clockMhz.has_value());
+    QVERIFY(!gpu->tempC.has_value());
+    QVERIFY(!gpu->powerW.has_value());
+    QVERIFY(!gpu->powerLimitW.has_value());
+    QVERIFY(gpu->pstate.isEmpty());
+
+    QVERIFY(!hardware::parseNvidiaSmi(QString()).has_value());
+    QVERIFY(!hardware::parseNvidiaSmi(QStringLiteral("No devices were found")).has_value());
+}
+
+void UiLogicTest::rc6BusyPercentUsesResidencyDelta()
+{
+    using hardware::Rc6Sample;
+    // The residency counter is monotonic since boot, so the first poll has no
+    // interval to report.
+    QVERIFY(!hardware::rc6BusyPercent(std::nullopt, Rc6Sample{1000, 5000}));
+
+    // 1500 ms of RC6 in a 5000 ms interval means the engine was awake for 70 %.
+    const std::optional<int> busy =
+        hardware::rc6BusyPercent(Rc6Sample{1000, 2000}, Rc6Sample{2500, 7000});
+    QVERIFY(busy.has_value());
+    QCOMPARE(*busy, 70);
+
+    QCOMPARE(*hardware::rc6BusyPercent(Rc6Sample{0, 0}, Rc6Sample{2000, 2000}), 0);
+    // A stalled counter reads as never idle.
+    QCOMPARE(*hardware::rc6BusyPercent(Rc6Sample{500, 1000}, Rc6Sample{500, 3000}), 100);
+
+    // Driver resets and empty intervals must not produce bogus percentages.
+    QVERIFY(!hardware::rc6BusyPercent(Rc6Sample{4000, 5000}, Rc6Sample{0, 7000}));
+    QVERIFY(!hardware::rc6BusyPercent(Rc6Sample{100, 7000}, Rc6Sample{200, 7000}));
 }
 
 void UiLogicTest::powerParsesJsonAndDefaults()

@@ -11,7 +11,7 @@
 
 pkgname=clevo-cc-linux
 pkgver=0.2.2
-pkgrel=1
+pkgrel=2
 pkgdesc="Clevo (蓝天) control center: daemon, CLI, Qt UI and DKMS driver"
 arch=('x86_64')
 url="https://github.com/aipno/clevo-cc-linux"

@@ -612,6 +612,7 @@ sudo packaging/uninstall.sh --purge
 | UI 无数据 | `busctl --system status org.clevo.CC`；确认服务在系统总线 |
 | 写入无反应/报错 | 无桌面认证代理时写入仅限 root；KDE/GNOME 才有弹窗（见 `support-matrix.md`） |
 | 风扇模式不生效 | 别是 `silent(3)`（空实现）；`custom(6)` 需要先写入曲线 |
+| 性能/风扇模式显示未知 | 固件没有可靠的当前模式查询，daemon 显示已保存的最近值。确认 `clevod` 在 `modprobe@clevo-cc.service` 之后启动，并至少成功设置过一次模式（`grep -E "fan_mode|perf_mode" /etc/clevo-cc/clevod.toml`） |
 | 自定义曲线不生效 | 写曲线后**必须**再切到 `custom` 模式（CLI/UI 会自动切换；直接写 sysfs 时需 `echo custom > fan_mode`） |
 | 曲线被 EC 拒绝 | 温度必须严格递增、占空比 0–100；`dmesg` 会记录 `_DSM` 的失败原因 |
 | 温度显示 `n/a` | 该通道 EC 未上报（原始值为 0）；不代表 0°C，属正常 |

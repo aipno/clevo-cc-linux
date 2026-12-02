@@ -1,6 +1,10 @@
 #include "hardware.h"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusVariant>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -8,6 +12,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QtMath>
 
 #include <algorithm>
@@ -59,8 +64,9 @@ QHash<QString, qint64> meminfo()
     const std::optional<QString> text = readText(QStringLiteral("/proc/meminfo"));
     if (!text)
         return result;
+    static const QRegularExpression whitespace(QStringLiteral("\\s+"));
     for (const QString &line : text->split(QLatin1Char('\n'))) {
-        const QStringList parts = line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+        const QStringList parts = line.split(whitespace, Qt::SkipEmptyParts);
         if (parts.size() < 2)
             continue;
         bool ok = false;
@@ -75,92 +81,361 @@ QHash<QString, qint64> meminfo()
     return result;
 }
 
-std::optional<int> gpuPercentFromSysfs()
+struct MemoryStats
 {
+    int percent = 0;
+    int totalMb = 0;
+    int swapPercent = 0;
+};
+
+MemoryStats memoryStats()
+{
+    const QHash<QString, qint64> info = meminfo();
+    const qint64 total = info.value(QStringLiteral("MemTotal"));
+    const qint64 available = info.value(QStringLiteral("MemAvailable"));
+    const qint64 swapTotal = info.value(QStringLiteral("SwapTotal"));
+    const qint64 swapFree = info.value(QStringLiteral("SwapFree"));
+    MemoryStats stats;
+    stats.percent =
+        total <= 0 ? 0 : static_cast<int>(qMin<qint64>(100, (total - available) * 100 / total));
+    stats.totalMb = static_cast<int>(total / 1024);
+    stats.swapPercent = swapTotal <= 0
+                            ? 0
+                            : static_cast<int>(
+                                  qMin<qint64>(100, (swapTotal - swapFree) * 100 / swapTotal));
+    return stats;
+}
+
+struct DrmCard
+{
+    QString path;   // /sys/class/drm/cardN
+    QString slot;   // 00:02.0, spelled like lspci spells it
+    QString vendor; // 0x8086, 0x1002, 0x10de
+};
+
+QString pciSlotName(const QString &address)
+{
+    // /sys/bus/pci/devices names carry the domain ("0000:00:02.0"), lspci
+    // leaves out a zero domain ("00:02.0").
+    const QString base = address.section(QLatin1Char('/'), -1);
+    const QStringList parts = base.split(QLatin1Char(':'));
+    if (parts.size() < 2)
+        return base;
+    return parts.mid(parts.size() - 2).join(QLatin1Char(':'));
+}
+
+QList<DrmCard> drmCards()
+{
+    QList<DrmCard> cards;
     const QDir drm(QStringLiteral("/sys/class/drm"));
-    const QFileInfoList entries = drm.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
-    const QStringList names{QStringLiteral("gpu_busy_percent"),
-                            QStringLiteral("gt_busy_percent"),
-                            QStringLiteral("busy_percent")};
-    for (const QFileInfo &entry : entries) {
-        for (const QString &name : names) {
-            const std::optional<QString> text =
-                readText(entry.absoluteFilePath() + QStringLiteral("/device/") + name);
-            if (!text)
+    for (const QFileInfo &entry :
+         drm.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name)) {
+        // Connectors sit next to the cards as symlinks: card0-eDP-1, card0-DP-2.
+        if (entry.fileName().contains(QLatin1Char('-')))
+            continue;
+        const QString device = entry.absoluteFilePath() + QStringLiteral("/device");
+        const QFileInfo link(device);
+        if (!link.exists())
+            continue;
+        DrmCard card;
+        card.path = entry.absoluteFilePath();
+        card.slot = pciSlotName(link.canonicalFilePath());
+        card.vendor =
+            readText(device + QStringLiteral("/vendor")).value_or(QString()).trimmed().toLower();
+        cards.append(card);
+    }
+    return cards;
+}
+
+struct PciGpu
+{
+    QString slot;
+    QString name;
+};
+
+const QList<PciGpu> &pciGpus()
+{
+    static bool loaded = false;
+    static QList<PciGpu> cached;
+    if (loaded)
+        return cached;
+    loaded = true;
+
+    const ProcessResult result = runProcess({QStringLiteral("lspci")});
+    if (!result.started || result.exitCode != 0)
+        return cached;
+
+    for (const QString &line : result.output.split(QLatin1Char('\n'))) {
+        const QString lower = line.toLower();
+        if (!lower.contains(QLatin1String("vga compatible controller"))
+            && !lower.contains(QLatin1String("3d controller"))
+            && !lower.contains(QLatin1String("display controller"))) {
+            continue;
+        }
+        const QString name = hardware::cleanPciName(line);
+        if (name.isEmpty())
+            continue;
+        cached.append(PciGpu{line.section(QLatin1Char(' '), 0, 0), name});
+    }
+    return cached;
+}
+
+QString pciGpuName(const QString &slot)
+{
+    for (const PciGpu &gpu : pciGpus()) {
+        if (gpu.slot.compare(slot, Qt::CaseInsensitive) == 0)
+            return gpu.name;
+    }
+    return QString();
+}
+
+std::optional<int> amdSclk(const QString &path)
+{
+    const std::optional<QString> text = readText(path + QStringLiteral("/device/pp_dpm_sclk"));
+    if (!text)
+        return std::nullopt;
+    for (const QString &line : text->split(QLatin1Char('\n'))) {
+        if (!line.contains(QLatin1Char('*')))
+            continue;
+        const QStringList parts =
+            line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+        for (const QString &part : parts) {
+            if (!part.endsWith(QStringLiteral("mhz"), Qt::CaseInsensitive))
                 continue;
-            const std::optional<int> result = hardware::parsePercent(*text);
-            if (result)
-                return result;
+            bool ok = false;
+            const int value = part.left(part.size() - 3).toInt(&ok);
+            if (ok)
+                return value;
         }
     }
     return std::nullopt;
 }
 
-std::optional<int> gpuPercentFromNvidiaSmi()
+std::optional<int> cardBusyPercent(const QString &path)
 {
-    const ProcessResult result = runProcess({QStringLiteral("nvidia-smi"),
-                                              QStringLiteral("--query-gpu=utilization.gpu"),
-                                              QStringLiteral("--format=csv,noheader,nounits")});
-    if (!result.started || result.exitCode != 0)
-        return std::nullopt;
-    const QString normalised = result.output;
-    for (const QString &line : normalised.split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
-                                                Qt::SkipEmptyParts)) {
-        const std::optional<int> percent = hardware::parsePercent(line);
-        if (percent)
+    // amdgpu publishes a ready-made percentage; i915 publishes nothing.
+    for (const QString &name : {QStringLiteral("gpu_busy_percent"),
+                                QStringLiteral("busy_percent"),
+                                QStringLiteral("gt_busy_percent")}) {
+        const std::optional<QString> text = readText(path + QStringLiteral("/device/") + name);
+        if (!text)
+            continue;
+        if (const std::optional<int> percent = hardware::parsePercent(*text))
             return percent;
     }
     return std::nullopt;
 }
 
-std::optional<int> gpuFreqFromSysfs()
+qint64 monotonicMs()
 {
-    const QDir drm(QStringLiteral("/sys/class/drm"));
-    const QFileInfoList entries = drm.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
-    const QStringList names{QStringLiteral("gt_cur_freq_mhz"), QStringLiteral("gpu_cur_freq")};
-    for (const QFileInfo &entry : entries) {
-        const QString device = entry.absoluteFilePath() + QStringLiteral("/device/");
-        for (const QString &name : names) {
-            const std::optional<int> value = hardware::readMhz(device + name);
-            if (value)
-                return value;
-        }
-        const std::optional<QString> text = readText(device + QStringLiteral("pp_dpm_sclk"));
+    static QElapsedTimer timer;
+    if (!timer.isValid())
+        timer.start();
+    return timer.elapsed();
+}
+
+std::optional<hardware::Rc6Sample> readRc6Residency(const QString &path)
+{
+    // The counter moved between kernel versions: per-GT sysfs since 5.16, the
+    // card directory itself before that.
+    for (const QString &relative : {QStringLiteral("gt/gt0/rc6_residency_ms"),
+                                    QStringLiteral("gt/rc6_residency_ms"),
+                                    QStringLiteral("device/rc6_residency_ms"),
+                                    QStringLiteral("rc6_residency_ms")}) {
+        const std::optional<QString> text = readText(path + QLatin1Char('/') + relative);
         if (!text)
             continue;
-        for (const QString &line : text->split(QLatin1Char('\n'))) {
-            if (!line.contains(QLatin1Char('*')))
-                continue;
-            const QStringList parts = line.split(QRegularExpression(QStringLiteral("\\s+")),
-                                                 Qt::SkipEmptyParts);
-            for (const QString &part : parts) {
-                if (!part.endsWith(QStringLiteral("mhz"), Qt::CaseInsensitive))
-                    continue;
-                bool ok = false;
-                const int value = part.left(part.size() - 3).toInt(&ok);
-                if (ok)
-                    return value;
-            }
-        }
+        bool ok = false;
+        const qint64 residency = text->trimmed().toLongLong(&ok);
+        if (!ok)
+            continue;
+        return hardware::Rc6Sample{residency, monotonicMs()};
     }
     return std::nullopt;
 }
 
-std::optional<int> gpuFreqFromNvidiaSmi()
+std::optional<int> cardUtilization(const QString &path)
 {
-    const ProcessResult result = runProcess({QStringLiteral("nvidia-smi"),
-                                              QStringLiteral("--query-gpu=clocks.current.graphics"),
-                                              QStringLiteral("--format=csv,noheader,nounits")});
-    if (!result.started || result.exitCode != 0)
+    if (const std::optional<int> percent = cardBusyPercent(path))
+        return percent;
+
+    // Intel: RC6 residency is the only unprivileged signal, and it only yields
+    // a percentage once there is a previous poll to subtract.
+    static QHash<QString, hardware::Rc6Sample> previous;
+    const std::optional<hardware::Rc6Sample> sample = readRc6Residency(path);
+    if (!sample)
         return std::nullopt;
-    for (const QString &line : result.output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
-                                                   Qt::SkipEmptyParts)) {
-        bool ok = false;
-        const int value = line.trimmed().toInt(&ok);
-        if (ok)
+    std::optional<hardware::Rc6Sample> before;
+    if (previous.contains(path))
+        before = previous.value(path);
+    previous.insert(path, *sample);
+    return hardware::rc6BusyPercent(before, *sample);
+}
+
+std::optional<int> cardClock(const QString &path, bool maximum)
+{
+    const QStringList names =
+        maximum ? QStringList{QStringLiteral("gt/gt0/rps_max_freq_mhz"),
+                              QStringLiteral("device/gt_max_freq_mhz"),
+                              QStringLiteral("gt_max_freq_mhz")}
+                : QStringList{QStringLiteral("gt/gt0/rps_act_freq_mhz"),
+                              QStringLiteral("device/gt_cur_freq_mhz"),
+                              QStringLiteral("gt_cur_freq_mhz"),
+                              QStringLiteral("device/gpu_cur_freq")};
+    for (const QString &name : names) {
+        const std::optional<int> value = hardware::readMhz(path + QLatin1Char('/') + name);
+        if (value && *value > 0)
             return value;
     }
     return std::nullopt;
+}
+
+std::optional<hardware::IntegratedGpu> integratedGpuTelemetry(const QList<DrmCard> &cards)
+{
+    for (const DrmCard &card : cards) {
+        // NVIDIA cards are reported through nvidia-smi; this row belongs to the
+        // GPU the laptop panel is wired to.
+        if (card.vendor == QLatin1String("0x10de"))
+            continue;
+        hardware::IntegratedGpu gpu;
+        gpu.name = pciGpuName(card.slot);
+        if (gpu.name.isEmpty()) {
+            if (card.vendor == QLatin1String("0x8086"))
+                gpu.name = QStringLiteral("Intel");
+            else if (card.vendor == QLatin1String("0x1002"))
+                gpu.name = QStringLiteral("AMD");
+        }
+        gpu.utilization = cardUtilization(card.path);
+        gpu.clockMhz = cardClock(card.path, false);
+        if (!gpu.clockMhz)
+            gpu.clockMhz = amdSclk(card.path);
+        gpu.maxClockMhz = cardClock(card.path, true);
+        if (!gpu.utilization && !gpu.clockMhz)
+            continue;
+        return gpu;
+    }
+    return std::nullopt;
+}
+
+std::optional<int> gpuPercentFromSysfs(const QList<DrmCard> &cards)
+{
+    for (const DrmCard &card : cards) {
+        if (const std::optional<int> percent = cardBusyPercent(card.path))
+            return percent;
+    }
+    return std::nullopt;
+}
+
+QStringList splitCsvLine(const QString &line)
+{
+    QStringList fields;
+    QString field;
+    bool quoted = false;
+    for (const QChar character : line) {
+        if (character == QLatin1Char('"')) {
+            quoted = !quoted;
+            continue;
+        }
+        if (character == QLatin1Char(',') && !quoted) {
+            fields.append(field.trimmed());
+            field.clear();
+            continue;
+        }
+        field.append(character);
+    }
+    fields.append(field.trimmed());
+    return fields;
+}
+
+bool isMissingField(const QString &text)
+{
+    const QString value = text.trimmed();
+    return value.isEmpty() || value.compare(QLatin1String("N/A"), Qt::CaseInsensitive) == 0
+           || value.startsWith(QLatin1Char('['));
+}
+
+std::optional<int> parseOptionalInt(const QString &text)
+{
+    if (isMissingField(text))
+        return std::nullopt;
+    bool ok = false;
+    const int value = text.trimmed().toInt(&ok);
+    if (ok)
+        return value;
+    const double numeric = text.trimmed().toDouble(&ok);
+    return ok ? std::optional<int>(qRound(numeric)) : std::nullopt;
+}
+
+std::optional<double> parseOptionalDouble(const QString &text)
+{
+    if (isMissingField(text))
+        return std::nullopt;
+    bool ok = false;
+    const double value = text.trimmed().toDouble(&ok);
+    return ok ? std::optional<double>(value) : std::nullopt;
+}
+
+std::optional<int> gpuFreqFromSysfs(const QList<DrmCard> &cards)
+{
+    // Prefer a discrete AMD GPU's active DPM level. On hybrid Intel laptops
+    // `gt_cur_freq_mhz` below belongs to the iGPU, so it must not win first.
+    for (const DrmCard &card : cards) {
+        if (const std::optional<int> value = amdSclk(card.path))
+            return value;
+    }
+    for (const DrmCard &card : cards) {
+        if (const std::optional<int> value = cardClock(card.path, false))
+            return value;
+    }
+    return std::nullopt;
+}
+
+struct GpuReport
+{
+    hardware::GpuTelemetry primary;
+    std::optional<hardware::IntegratedGpu> integrated;
+};
+
+GpuReport readGpuReport(const QList<DrmCard> &cards)
+{
+    GpuReport report;
+    hardware::GpuTelemetry &telemetry = report.primary;
+    bool fromNvidiaSmi = false;
+
+    // One nvidia-smi call covers every metric. This also keeps the Intel iGPU
+    // out of the discrete-GPU card on hybrid laptops.
+    const ProcessResult result = runProcess(
+        {QStringLiteral("nvidia-smi"),
+         QStringLiteral("--query-gpu=name,driver_version,utilization.gpu,memory.used,"
+                        "memory.total,clocks.current.graphics,clocks.current.memory,"
+                        "clocks.max.graphics,temperature.gpu,power.draw,power.limit,pstate"),
+         QStringLiteral("--format=csv,noheader,nounits")});
+    if (result.started && result.exitCode == 0) {
+        if (const std::optional<hardware::GpuTelemetry> parsed =
+                hardware::parseNvidiaSmi(result.output)) {
+            telemetry = *parsed;
+            fromNvidiaSmi = true;
+        }
+    }
+
+    if (!telemetry.utilization)
+        telemetry.utilization = gpuPercentFromSysfs(cards);
+    if (!telemetry.clockMhz)
+        telemetry.clockMhz = gpuFreqFromSysfs(cards);
+    if (telemetry.name.isEmpty()) {
+        const QStringList names = hardware::gpuNames();
+        if (!names.isEmpty())
+            telemetry.name = names.last();
+    }
+
+    // A second row only makes sense next to a discrete card: without nvidia-smi
+    // the sysfs fallback above already speaks for whatever DRM cards expose.
+    if (fromNvidiaSmi)
+        report.integrated = integratedGpuTelemetry(cards);
+
+    telemetry.available = telemetry.available || telemetry.utilization.has_value()
+                          || telemetry.clockMhz.has_value() || !telemetry.name.isEmpty();
+    return report;
 }
 
 int diskRank(const QVariantMap &disk)
@@ -289,28 +564,12 @@ QString cleanPciName(const QString &line)
 
 QStringList gpuNames()
 {
-    static bool loaded = false;
-    static QStringList cached;
-    if (loaded)
-        return cached;
-    loaded = true;
-
-    const ProcessResult result = runProcess({QStringLiteral("lspci")});
-    if (!result.started || result.exitCode != 0)
-        return cached;
-
-    for (const QString &line : result.output.split(QLatin1Char('\n'))) {
-        const QString lower = line.toLower();
-        if (!lower.contains(QLatin1String("vga compatible controller"))
-            && !lower.contains(QLatin1String("3d controller"))
-            && !lower.contains(QLatin1String("display controller"))) {
-            continue;
-        }
-        const QString name = cleanPciName(line);
-        if (!name.isEmpty() && !cached.contains(name))
-            cached.append(name);
+    QStringList names;
+    for (const PciGpu &gpu : pciGpus()) {
+        if (!names.contains(gpu.name))
+            names.append(gpu.name);
     }
-    return cached;
+    return names;
 }
 
 std::optional<int> cpuMaxMhz()
@@ -356,73 +615,100 @@ std::optional<int> parsePercent(const QString &value)
     return qBound(0, percent, 100);
 }
 
-std::optional<int> gpuPercent()
+std::optional<GpuTelemetry> parseNvidiaSmi(const QString &output)
 {
-    const std::optional<int> value = gpuPercentFromSysfs();
-    return value ? value : gpuPercentFromNvidiaSmi();
+    // Field order for --query-gpu=name,driver_version,utilization.gpu,
+    // memory.used,memory.total,clocks.current.graphics,clocks.current.memory,
+    // clocks.max.graphics,temperature.gpu,power.draw,power.limit,pstate
+    for (const QString &line : output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
+                                            Qt::SkipEmptyParts)) {
+        const QStringList fields = splitCsvLine(line);
+        if (fields.size() < 12)
+            continue;
+
+        GpuTelemetry gpu;
+        gpu.name = isMissingField(fields.at(0)) ? QString() : fields.at(0);
+        gpu.driver = isMissingField(fields.at(1)) ? QString() : fields.at(1);
+        gpu.utilization = parseOptionalInt(fields.at(2));
+        gpu.memoryUsedMb = parseOptionalInt(fields.at(3));
+        gpu.memoryTotalMb = parseOptionalInt(fields.at(4));
+        gpu.clockMhz = parseOptionalInt(fields.at(5));
+        gpu.memoryClockMhz = parseOptionalInt(fields.at(6));
+        gpu.maxClockMhz = parseOptionalInt(fields.at(7));
+        gpu.tempC = parseOptionalInt(fields.at(8));
+        gpu.powerW = parseOptionalDouble(fields.at(9));
+        gpu.powerLimitW = parseOptionalDouble(fields.at(10));
+        gpu.pstate = isMissingField(fields.at(11)) ? QString() : fields.at(11);
+        gpu.available = !gpu.name.isEmpty() || gpu.utilization.has_value()
+                        || gpu.memoryUsedMb.has_value() || gpu.clockMhz.has_value()
+                        || gpu.tempC.has_value();
+        return gpu;
+    }
+    return std::nullopt;
 }
 
-std::optional<int> gpuFreqMhz()
+std::optional<int> rc6BusyPercent(const std::optional<Rc6Sample> &previous,
+                                  const Rc6Sample &current)
 {
-    const std::optional<int> value = gpuFreqFromSysfs();
-    return value ? value : gpuFreqFromNvidiaSmi();
+    if (!previous)
+        return std::nullopt;
+    const qint64 elapsed = current.elapsedMs - previous->elapsedMs;
+    const qint64 idle = current.residencyMs - previous->residencyMs;
+    // A counter that went backwards means the driver reset it; there is no
+    // usable interval, so stay silent instead of inventing a spike.
+    if (elapsed <= 0 || idle < 0)
+        return std::nullopt;
+    const qint64 busy = 100 - idle * 100 / elapsed;
+    return static_cast<int>(std::clamp(busy, qint64(0), qint64(100)));
 }
 
 int memoryPercent()
 {
-    const QHash<QString, qint64> info = meminfo();
-    const qint64 total = info.value(QStringLiteral("MemTotal"));
-    const qint64 available = info.value(QStringLiteral("MemAvailable"));
-    return total <= 0 ? 0 : static_cast<int>(qMin<qint64>(100, (total - available) * 100 / total));
+    return memoryStats().percent;
 }
 
 int memoryTotalMb()
 {
-    return static_cast<int>(meminfo().value(QStringLiteral("MemTotal")) / 1024);
+    return memoryStats().totalMb;
 }
 
 int swapPercent()
 {
-    const QHash<QString, qint64> info = meminfo();
-    const qint64 total = info.value(QStringLiteral("SwapTotal"));
-    const qint64 free = info.value(QStringLiteral("SwapFree"));
-    return total <= 0 ? 0 : static_cast<int>(qMin<qint64>(100, (total - free) * 100 / total));
+    return memoryStats().swapPercent;
 }
 
 QVariantList diskUsage()
 {
     QVariantList disks;
-    const ProcessResult result = runProcess({QStringLiteral("df"), QStringLiteral("-P"), QStringLiteral("-l")});
-    if (!result.started || result.exitCode != 0)
-        return disks;
-
-    const QStringList lines = result.output.split(QLatin1Char('\n'));
     QSet<QString> seen;
-    for (int lineIndex = 1; lineIndex < lines.size(); ++lineIndex) {
-        const QStringList fields = lines.at(lineIndex).split(
-            QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-        if (fields.size() < 6 || !fields.at(0).startsWith(QLatin1String("/dev/")))
+    for (const QStorageInfo &volume : QStorageInfo::mountedVolumes()) {
+        if (!volume.isValid() || !volume.isReady()
+            || !volume.device().startsWith(QLatin1String("/dev/"))) {
             continue;
-        const std::optional<int> percent = parsePercent(fields.at(4));
-        if (!percent)
-            continue;
-        const QString mount = fields.mid(5).join(QLatin1Char(' '));
+        }
+        const QString mount = volume.rootPath();
         if (mount.isEmpty() || mount == QLatin1String("/efi")
             || mount.startsWith(QLatin1String("/efi/")) || seen.contains(mount)) {
             continue;
         }
         seen.insert(mount);
 
-        bool sizeOk = false;
-        bool usedOk = false;
-        const double size = fields.at(1).toDouble(&sizeOk);
-        const double used = fields.at(2).toDouble(&usedOk);
-        const double sizeGb = sizeOk ? qRound(size / 1024.0 / 1024.0 * 10.0) / 10.0 : 0.0;
-        const double usedGb = usedOk ? qRound(used / 1024.0 / 1024.0 * 10.0) / 10.0 : 0.0;
+        const qint64 size = volume.bytesTotal();
+        const qint64 available = qMax<qint64>(0, volume.bytesAvailable());
+        const qint64 free = qMax<qint64>(0, volume.bytesFree());
+        const qint64 used = qMax<qint64>(0, size - free);
+        if (size <= 0)
+            continue;
+        const qint64 denominator = used + available;
+        const int percent = denominator <= 0
+                                ? 0
+                                : qBound(0, static_cast<int>(used * 100 / denominator), 100);
+        const double sizeGb = qRound(size / 1024.0 / 1024.0 / 1024.0 * 10.0) / 10.0;
+        const double usedGb = qRound(used / 1024.0 / 1024.0 / 1024.0 * 10.0) / 10.0;
 
         QVariantMap disk;
         disk.insert(QStringLiteral("mount_point"), mount);
-        disk.insert(QStringLiteral("percent"), *percent);
+        disk.insert(QStringLiteral("percent"), percent);
         disk.insert(QStringLiteral("size_gb"), sizeGb);
         disk.insert(QStringLiteral("used_gb"), usedGb);
         disks.append(disk);
@@ -474,6 +760,118 @@ QVariantMap lockStates()
     return states;
 }
 
+// KDE's own brightness control (PowerDevil, backed by KWin). This is the value
+// the Plasma applet, the brightness keys and the "dim screen when idle" feature
+// work with. Writing the backlight around KDE (brightnessctl or sysfs) leaves
+// KDE with an older value, which it re-applies on the next resume, undim or
+// profile switch - the user's choice then silently flips back after a
+// suspend/resume cycle. Prefer this path whenever KDE is running.
+struct KdeBrightness
+{
+    QString path;
+    bool legacy = false; // global BrightnessControl interface instead of org.kde.ScreenBrightness
+    QString label;
+    int current = 0;
+    int maximum = 0;
+};
+
+constexpr int kDbusTimeoutMs = 300;
+
+std::optional<QDBusMessage> dbusCall(const QDBusMessage &message)
+{
+    const QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected())
+        return std::nullopt;
+    const QDBusMessage reply = bus.call(message, QDBus::Block, kDbusTimeoutMs);
+    if (reply.type() != QDBusMessage::ReplyMessage)
+        return std::nullopt;
+    return reply;
+}
+
+std::optional<QVariant> dbusProperty(const QString &path, const QString &interface,
+                                     const QString &name)
+{
+    QDBusMessage message = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.Solid.PowerManagement"), path,
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    message << interface << name;
+    const std::optional<QDBusMessage> reply = dbusCall(message);
+    if (!reply || reply->arguments().isEmpty())
+        return std::nullopt;
+    const QVariant value = reply->arguments().constFirst();
+    if (value.userType() == qMetaTypeId<QDBusVariant>())
+        return value.value<QDBusVariant>().variant();
+    return value;
+}
+
+std::optional<int> dbusIntMethod(const QString &path, const QString &interface,
+                                 const QString &method)
+{
+    const std::optional<QDBusMessage> reply = dbusCall(QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.Solid.PowerManagement"), path, interface, method));
+    if (!reply || reply->arguments().isEmpty())
+        return std::nullopt;
+    bool ok = false;
+    const int value = reply->arguments().constFirst().toInt(&ok);
+    if (!ok)
+        return std::nullopt;
+    return value;
+}
+
+std::optional<KdeBrightness> kdeScreenBrightness()
+{
+    static const QString displayInterface = QStringLiteral("org.kde.ScreenBrightness.Display");
+    const QString rootPath = QStringLiteral("/org/kde/ScreenBrightness");
+    const std::optional<QVariant> names = dbusProperty(
+        rootPath, QStringLiteral("org.kde.ScreenBrightness"), QStringLiteral("DisplaysDBusNames"));
+    std::optional<KdeBrightness> fallback;
+    if (names) {
+        for (const QString &name : names->toStringList()) {
+            const QString path = rootPath + QLatin1Char('/') + name;
+            const std::optional<QVariant> maximum =
+                dbusProperty(path, displayInterface, QStringLiteral("MaxBrightness"));
+            const std::optional<QVariant> current =
+                dbusProperty(path, displayInterface, QStringLiteral("Brightness"));
+            if (!maximum || !current || maximum->toInt() <= 0)
+                continue;
+            const std::optional<QVariant> label =
+                dbusProperty(path, displayInterface, QStringLiteral("Label"));
+            const std::optional<QVariant> internal =
+                dbusProperty(path, displayInterface, QStringLiteral("IsInternal"));
+            KdeBrightness candidate;
+            candidate.path = path;
+            candidate.label = label ? label->toString() : name;
+            candidate.current = current->toInt();
+            candidate.maximum = maximum->toInt();
+            if (internal && internal->toBool())
+                return candidate;
+            if (!fallback)
+                fallback = std::move(candidate);
+        }
+        if (fallback)
+            return fallback;
+    }
+
+    // Plasma releases before the per-display API expose a single global interface.
+    const QString legacyPath =
+        QStringLiteral("/org/kde/Solid/PowerManagement/Actions/BrightnessControl");
+    static const QString legacyInterface =
+        QStringLiteral("org.kde.Solid.PowerManagement.Actions.BrightnessControl");
+    const std::optional<int> legacyMaximum =
+        dbusIntMethod(legacyPath, legacyInterface, QStringLiteral("brightnessMax"));
+    const std::optional<int> legacyCurrent =
+        dbusIntMethod(legacyPath, legacyInterface, QStringLiteral("brightness"));
+    if (!legacyMaximum || !legacyCurrent || *legacyMaximum <= 0)
+        return std::nullopt;
+    KdeBrightness legacy;
+    legacy.path = legacyPath;
+    legacy.legacy = true;
+    legacy.label = QStringLiteral("PowerDevil");
+    legacy.current = *legacyCurrent;
+    legacy.maximum = *legacyMaximum;
+    return legacy;
+}
+
 QVariantMap backlightState()
 {
     QVariantMap unavailable;
@@ -482,6 +880,17 @@ QVariantMap backlightState()
     unavailable.insert(QStringLiteral("writable"), false);
     unavailable.insert(QStringLiteral("device"), QString());
     unavailable.insert(QStringLiteral("tool"), QString());
+
+    if (const std::optional<KdeBrightness> kde = kdeScreenBrightness()) {
+        QVariantMap state;
+        state.insert(QStringLiteral("percent"),
+                     qBound(0, qRound(kde->current * 100.0 / kde->maximum), 100));
+        state.insert(QStringLiteral("available"), true);
+        state.insert(QStringLiteral("writable"), true);
+        state.insert(QStringLiteral("device"), kde->label.isEmpty() ? kde->path : kde->label);
+        state.insert(QStringLiteral("tool"), QStringLiteral("kde"));
+        return state;
+    }
 
     const QString tool = QStandardPaths::findExecutable(QStringLiteral("brightnessctl"));
     const QDir backlight(QStringLiteral("/sys/class/backlight"));
@@ -518,6 +927,21 @@ QVariantMap backlightState()
 bool setBacklight(int percent)
 {
     percent = qBound(0, percent, 100);
+    if (const std::optional<KdeBrightness> kde = kdeScreenBrightness()) {
+        QDBusMessage message = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.Solid.PowerManagement"), kde->path,
+            kde->legacy ? QStringLiteral("org.kde.Solid.PowerManagement.Actions.BrightnessControl")
+                        : QStringLiteral("org.kde.ScreenBrightness.Display"),
+            kde->legacy ? QStringLiteral("setBrightnessSilent") : QStringLiteral("SetBrightness"));
+        const int raw = qRound(percent * kde->maximum / 100.0);
+        if (kde->legacy)
+            message << raw;
+        else
+            message << raw << static_cast<uint>(1); // 1 = SuppressIndicator, the panel shows the value
+        if (dbusCall(message))
+            return true;
+    }
+
     const QString tool = QStandardPaths::findExecutable(QStringLiteral("brightnessctl"));
     if (!tool.isEmpty()) {
         const ProcessResult result = runProcess({tool, QStringLiteral("set"),
@@ -657,10 +1081,13 @@ std::tuple<QVariantMap, std::optional<CpuSample>> readUsage(
 {
     const std::optional<CpuSample> current = readCpuSample();
     const auto [percent, previous] = cpuPercent(previousCpu, current);
-    const std::optional<int> gpu = gpuPercent();
+    const QList<DrmCard> cards = drmCards();
+    const GpuReport report = readGpuReport(cards);
+    const GpuTelemetry &telemetry = report.primary;
+    const MemoryStats memory = memoryStats();
+    const std::optional<int> shownGpuTemp = gpuTemp ? gpuTemp : telemetry.tempC;
     const std::optional<int> cpuFrequency = cpuFreqMhz();
     const std::optional<int> cpuMaximum = cpuMaxMhz();
-    const std::optional<int> gpuFrequency = gpuFreqMhz();
 
     QVariantMap usage;
     usage.insert(QStringLiteral("cpu_percent"), percent);
@@ -669,18 +1096,70 @@ std::tuple<QVariantMap, std::optional<CpuSample>> readUsage(
                  cpuFrequency ? QVariant(*cpuFrequency) : QVariant());
     usage.insert(QStringLiteral("cpu_max_mhz"), cpuMaximum ? QVariant(*cpuMaximum) : QVariant());
     usage.insert(QStringLiteral("cpu_model"), cpuModel());
-    usage.insert(QStringLiteral("gpu_percent"), gpu ? QVariant(*gpu) : QVariant());
-    usage.insert(QStringLiteral("gpu_temp_c"), gpuTemp ? QVariant(*gpuTemp) : QVariant());
-    usage.insert(QStringLiteral("gpu_freq_mhz"),
-                 gpuFrequency ? QVariant(*gpuFrequency) : QVariant());
+
+    const bool gpuPresent = telemetry.available || shownGpuTemp.has_value();
+    QVariantMap gpuInfo;
+    gpuInfo.insert(QStringLiteral("available"), gpuPresent);
+    gpuInfo.insert(QStringLiteral("name"), telemetry.name);
+    gpuInfo.insert(QStringLiteral("driver"), telemetry.driver);
+    gpuInfo.insert(QStringLiteral("pstate"), telemetry.pstate);
+    gpuInfo.insert(QStringLiteral("percent"),
+                   telemetry.utilization ? QVariant(*telemetry.utilization) : QVariant());
+    gpuInfo.insert(QStringLiteral("memory_used_mb"),
+                   telemetry.memoryUsedMb ? QVariant(*telemetry.memoryUsedMb) : QVariant());
+    gpuInfo.insert(QStringLiteral("memory_total_mb"),
+                   telemetry.memoryTotalMb ? QVariant(*telemetry.memoryTotalMb) : QVariant());
+    if (telemetry.memoryUsedMb && telemetry.memoryTotalMb && *telemetry.memoryTotalMb > 0) {
+        gpuInfo.insert(QStringLiteral("memory_percent"),
+                       qBound(0,
+                              qRound(*telemetry.memoryUsedMb * 100.0 / *telemetry.memoryTotalMb),
+                              100));
+    } else {
+        gpuInfo.insert(QStringLiteral("memory_percent"), QVariant());
+    }
+    gpuInfo.insert(QStringLiteral("clock_mhz"),
+                   telemetry.clockMhz ? QVariant(*telemetry.clockMhz) : QVariant());
+    gpuInfo.insert(QStringLiteral("memory_clock_mhz"),
+                   telemetry.memoryClockMhz ? QVariant(*telemetry.memoryClockMhz) : QVariant());
+    gpuInfo.insert(QStringLiteral("max_clock_mhz"),
+                   telemetry.maxClockMhz ? QVariant(*telemetry.maxClockMhz) : QVariant());
+    gpuInfo.insert(QStringLiteral("temp_c"),
+                   shownGpuTemp ? QVariant(*shownGpuTemp) : QVariant());
+    gpuInfo.insert(QStringLiteral("power_w"),
+                   telemetry.powerW ? QVariant(*telemetry.powerW) : QVariant());
+    gpuInfo.insert(QStringLiteral("power_limit_w"),
+                   telemetry.powerLimitW ? QVariant(*telemetry.powerLimitW) : QVariant());
+    usage.insert(QStringLiteral("gpu"), gpuInfo);
+
+    QVariantMap integratedInfo;
+    integratedInfo.insert(QStringLiteral("available"), report.integrated.has_value());
+    integratedInfo.insert(QStringLiteral("name"),
+                          report.integrated ? report.integrated->name : QString());
+    integratedInfo.insert(QStringLiteral("percent"),
+                          report.integrated && report.integrated->utilization
+                              ? QVariant(*report.integrated->utilization)
+                              : QVariant());
+    integratedInfo.insert(QStringLiteral("clock_mhz"),
+                          report.integrated && report.integrated->clockMhz
+                              ? QVariant(*report.integrated->clockMhz)
+                              : QVariant());
+    integratedInfo.insert(QStringLiteral("max_clock_mhz"),
+                          report.integrated && report.integrated->maxClockMhz
+                              ? QVariant(*report.integrated->maxClockMhz)
+                              : QVariant());
+    usage.insert(QStringLiteral("integrated_gpu"), integratedInfo);
+
+    usage.insert(QStringLiteral("gpu_percent"), gpuInfo.value(QStringLiteral("percent")));
+    usage.insert(QStringLiteral("gpu_temp_c"), gpuInfo.value(QStringLiteral("temp_c")));
+    usage.insert(QStringLiteral("gpu_freq_mhz"), gpuInfo.value(QStringLiteral("clock_mhz")));
     QVariantList gpuNameList;
     for (const QString &name : gpuNames())
         gpuNameList.append(name);
     usage.insert(QStringLiteral("gpu_names"), gpuNameList);
-    usage.insert(QStringLiteral("gpu_available"), gpuAvailable || gpu.has_value());
-    usage.insert(QStringLiteral("memory_percent"), memoryPercent());
-    usage.insert(QStringLiteral("memory_total_mb"), memoryTotalMb());
-    usage.insert(QStringLiteral("swap_percent"), swapPercent());
+    usage.insert(QStringLiteral("gpu_available"), gpuPresent || gpuAvailable);
+    usage.insert(QStringLiteral("memory_percent"), memory.percent);
+    usage.insert(QStringLiteral("memory_total_mb"), memory.totalMb);
+    usage.insert(QStringLiteral("swap_percent"), memory.swapPercent);
     usage.insert(QStringLiteral("disks"), diskUsage());
     usage.insert(QStringLiteral("locks"), lockStates());
     usage.insert(QStringLiteral("backlight"), backlightState());

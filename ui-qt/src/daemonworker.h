@@ -35,6 +35,13 @@ public:
     void enqueue(const QString &action, const QString &method, const QVariantList &args = {});
     void stop();
 
+    /// Tell the worker whether the window is visible and which page is active.
+    ///
+    /// Hidden windows and non-overview pages do not need the expensive local
+    /// telemetry (`nvidia-smi`, `df`, audio tools, KDE brightness queries).
+    /// Background mode also slows the snapshot cadence.
+    void setUiState(bool windowVisible, bool overviewVisible);
+
 signals:
     void snapshotReady(const QVariantMap &data);
     void writeFinished(const QString &action, bool ok, const QString &key,
@@ -55,6 +62,7 @@ private:
     QVariantList call(const QString &method, const QVariantList &args);
     QVariant property(const QString &name, const QVariant &fallback = QVariant());
     QVariant jsonValue(const QString &method);
+    QVariantMap snapshotFromProperties();
     QVariantMap baseSnapshot() const;
     void perform(const Command &command);
     void safePublish();
@@ -64,6 +72,9 @@ private:
     QWaitCondition m_wait;
     QList<Command> m_commands;
     bool m_stopping = false;
+    bool m_foreground = true;
+    bool m_telemetryEnabled = true;
+    bool m_forceUsage = true;
 
     QDBusInterface *m_iface = nullptr;
     std::optional<std::pair<qint64, qint64>> m_previousCpu;
@@ -74,6 +85,7 @@ private:
     std::optional<QVariantMap> m_lastCurve;
     std::optional<QVariantMap> m_lastFactory;
     QVariantMap m_lastKeyboard;
+    QVariantMap m_lastUsage;
     QList<int> m_cpuHistory;
     QList<int> m_gpuHistory;
 };

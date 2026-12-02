@@ -39,6 +39,7 @@ Item {
                     spacing: 8
 
                     ComboBox {
+                        id: fanModeCombo
                         Layout.fillWidth: true
                         enabled: root.controlsEnabled
                         model: [
@@ -48,7 +49,14 @@ Item {
                             root.s["fanMode.max"],
                             root.s["fanMode.customize"]
                         ]
-                        currentIndex: root.fanModeIndex()
+                        // Keep following the daemon after the user has selected
+                        // an item: a `currentIndex:` binding is destroyed by the
+                        // ComboBox's own assignment, a Binding object is not.
+                        Binding {
+                            target: fanModeCombo
+                            property: "currentIndex"
+                            value: root.fanModeIndex()
+                        }
                         onActivated: function(index) {
                             backend.setFanMode(["auto", "quiet", "maxq", "max", "custom"][index]);
                         }

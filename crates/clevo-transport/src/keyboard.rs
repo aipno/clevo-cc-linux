@@ -439,9 +439,9 @@ impl AcpiKeyboard {
 
     fn update_zone(&self, _zone: KeyboardZone, color: Color) {
         if let Ok(mut state) = self.state.lock() {
-            for row in 0..KEYBOARD_ROWS {
+            for row in state.keys.iter_mut().take(KEYBOARD_ROWS) {
                 for col in KeyboardZone::All.columns() {
-                    state.keys[row][col] = color;
+                    row[col] = color;
                 }
             }
         }
@@ -584,9 +584,9 @@ impl Keyboard for MockKeyboard {
 
     fn set_zone(&self, zone: KeyboardZone, color: Color) -> Result<(), KeyboardError> {
         let mut state = self.state()?;
-        for row in 0..KEYBOARD_ROWS {
+        for row in state.keys.iter_mut().take(KEYBOARD_ROWS) {
             for col in zone.columns() {
-                state.keys[row][col] = color;
+                row[col] = color;
             }
         }
         Ok(())

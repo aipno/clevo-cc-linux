@@ -18,7 +18,7 @@ use tracing::{info, warn};
 
 use clevo_transport::{
     AcpiCallTransport, AcpiKeyboard, DriverTransport, HidKeyboard, Keyboard, MockTransport,
-    Transport,
+    Transport, TransportKind,
 };
 use clevod::dbus::CcDaemon;
 use clevod::{config, DBUS_NAME, DBUS_PATH};
@@ -39,10 +39,10 @@ struct Args {
     #[arg(long)]
     mock: Option<PathBuf>,
 
-    /// Use the `clevo-cc` kernel driver sysfs backend (read/write).
+    /// Prefer the `clevo-cc` kernel driver sysfs backend (read/write).
     ///
-    /// This is the enabled write path. Without it the daemon falls back to the
-    /// read-only `acpi_call` backend.
+    /// This is the enabled write path. If the module is not bound, the daemon
+    /// falls back to the read-only `acpi_call` backend when available.
     #[arg(long)]
     driver: bool,
 
@@ -63,6 +63,23 @@ struct Args {
     no_poll: bool,
 }
 
+fn select_driver_transport(
+    driver: DriverTransport,
+    acpi_call_available: bool,
+) -> Box<dyn Transport> {
+    if driver.writable() {
+        return Box::new(driver);
+    }
+    if acpi_call_available {
+        warn!("clevo-cc kernel driver is not bound; falling back to read-only acpi_call");
+        return Box::new(AcpiCallTransport::new());
+    }
+    warn!(
+        "clevo-cc kernel driver is not bound and /proc/acpi/call is absent; hardware reads will fail"
+    );
+    Box::new(driver)
+}
+
 fn build_transport(args: &Args) -> Result<Box<dyn Transport>, String> {
     if let Some(path) = &args.mock {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -75,13 +92,34 @@ fn build_transport(args: &Args) -> Result<Box<dyn Transport>, String> {
         if !cfg!(target_os = "linux") {
             return Err("the driver backend is Linux-only".into());
         }
-        return Ok(Box::new(DriverTransport::new()));
+        return Ok(select_driver_transport(
+            DriverTransport::new(),
+            std::path::Path::new("/proc/acpi/call").exists(),
+        ));
     }
 
     if cfg!(target_os = "linux") {
         Ok(Box::new(AcpiCallTransport::new()))
     } else {
         Err("real hardware transport is Linux-only; use --mock".into())
+    }
+}
+
+/// Discover the USB HID keyboard controller, if the machine has one.
+fn discover_hid_keyboard() -> Option<Box<dyn Keyboard>> {
+    match HidKeyboard::discover() {
+        Ok(Some(keyboard)) => {
+            info!("ITE 048d:8910 keyboard RGB controller found");
+            Some(Box::new(keyboard) as Box<dyn Keyboard>)
+        }
+        Ok(None) => {
+            warn!("no compatible keyboard RGB controller found; RGB controls disabled");
+            None
+        }
+        Err(err) => {
+            warn!(%err, "could not probe keyboard RGB controller; RGB controls disabled");
+            None
+        }
     }
 }
 
@@ -103,6 +141,10 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // The ACPI-DCHU keyboard sysfs node only exists when the kernel driver is
+    // bound. With `--driver` falling back to acpi_call, this stays false so the
+    // daemon probes the USB HID controller instead.
+    let driver_backend = transport.kind() == TransportKind::Driver;
 
     let cfg = match config::load(&args.config) {
         Ok(c) => c,
@@ -135,7 +177,7 @@ async fn main() -> ExitCode {
     }
     let keyboard = if args.mock.is_some() {
         None
-    } else if args.driver && acpi_keyboard_type_supported(firmware_keyboard_type) {
+    } else if driver_backend && acpi_keyboard_type_supported(firmware_keyboard_type) {
         match AcpiKeyboard::discover() {
             Ok(Some(keyboard)) => {
                 info!(path = %keyboard.snapshot().info.path, "ACPI-DCHU RGB15 keyboard backend found");
@@ -145,28 +187,15 @@ async fn main() -> ExitCode {
                 warn!(
                     "firmware advertises RGB15 but the clevo-cc keyboard_rgb sysfs node is missing"
                 );
-                None
+                discover_hid_keyboard()
             }
             Err(err) => {
                 warn!(%err, "could not probe ACPI-DCHU keyboard RGB backend");
-                None
+                discover_hid_keyboard()
             }
         }
     } else {
-        match HidKeyboard::discover() {
-            Ok(Some(keyboard)) => {
-                info!("ITE 048d:8910 keyboard RGB controller found");
-                Some(Box::new(keyboard) as Box<dyn Keyboard>)
-            }
-            Ok(None) => {
-                warn!("no compatible keyboard RGB controller found; RGB controls disabled");
-                None
-            }
-            Err(err) => {
-                warn!(%err, "could not probe keyboard RGB controller; RGB controls disabled");
-                None
-            }
-        }
+        discover_hid_keyboard()
     };
     let service = Arc::new(service.with_keyboard(keyboard));
     info!(
@@ -234,7 +263,8 @@ async fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::acpi_keyboard_type_supported;
+    use super::{acpi_keyboard_type_supported, select_driver_transport};
+    use clevo_transport::{DriverTransport, TransportKind};
 
     #[test]
     fn supported_acpi_keyboard_types_include_p16_24() {
@@ -243,5 +273,36 @@ mod tests {
         }
         assert!(!acpi_keyboard_type_supported(Some(1)));
         assert!(!acpi_keyboard_type_supported(None));
+    }
+
+    #[test]
+    fn unbound_driver_falls_back_to_acpi_call() {
+        let root =
+            std::env::temp_dir().join(format!("clevo-main-transport-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        // An empty platform directory is what an unbound module looks like.
+        let driver = DriverTransport::with_platform_path(&root);
+        assert_eq!(
+            select_driver_transport(driver.clone(), true).kind(),
+            TransportKind::AcpiCall
+        );
+        // Without acpi_call there is nothing to fall back to, but the daemon
+        // must still start so power/battery reporting and `doctor` keep working.
+        assert_eq!(
+            select_driver_transport(driver, false).kind(),
+            TransportKind::Driver
+        );
+
+        // Once the driver contract exists, it wins even when acpi_call exists.
+        std::fs::write(root.join("fan_mode"), "auto\n").unwrap();
+        std::fs::write(root.join("perf_mode"), "unknown\n").unwrap();
+        let driver = DriverTransport::with_platform_path(&root);
+        assert_eq!(
+            select_driver_transport(driver, true).kind(),
+            TransportKind::Driver
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

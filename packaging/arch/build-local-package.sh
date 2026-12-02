@@ -19,6 +19,7 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 readonly REPO_ROOT
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "${REPO_ROOT}/Cargo.toml" | head -n1)"
 readonly VERSION
+readonly PKGREL="$(sed -n 's/^pkgrel=\(.*\)/\1/p' "${SCRIPT_DIR}/PKGBUILD" | head -n1)"
 readonly SOURCE_NAME="clevo-cc-linux-${VERSION}"
 
 [[ $EUID -ne 0 ]] || {
@@ -49,11 +50,11 @@ cp "${SCRIPT_DIR}/PKGBUILD" "${SCRIPT_DIR}/clevo-cc-linux.install" "$BUILD/"
     makepkg -f
 )
 
-PACKAGE="${BUILD}/clevo-cc-linux-${VERSION}-1-x86_64.pkg.tar.zst"
+PACKAGE="${BUILD}/clevo-cc-linux-${VERSION}-${PKGREL}-x86_64.pkg.tar.zst"
 [[ -f "$PACKAGE" ]] || {
     echo "package not found: $PACKAGE" >&2
     exit 1
 }
 echo
 echo "package: $PACKAGE"
-echo "install: sudo ${SCRIPT_DIR}/migrate-source-to-package.sh '$PACKAGE'"
+echo "install: sudo pacman -U '$PACKAGE'"
